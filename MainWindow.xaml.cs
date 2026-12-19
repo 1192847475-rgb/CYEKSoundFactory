@@ -66,7 +66,7 @@ public partial class MainWindow : Window
     }
     void Help(object sender, RoutedEventArgs e) => MessageBox.Show(this,
         "添加或拖入文件夹，递归索引。右键根文件夹可移出素材库。\nCtrl+F 搜索路径，0–5 评分，F5 刷新，↑ ↓ 换样本。\n\n" +
-        "两区分别控制监听、循环和位置。播放时另一边自动暂停。\n空格播放或暂停，Esc 停止两边。点击波形定位，滚轮缩放。\nP / N 选择上一段或下一段有声片段。\n拖动框选，拖边界微调，Shift 重新框选，右键恢复全段。\n拖出选区到 DAW 或右下角，或按 Enter 载入加工区。\n\n" +
+        "两区分别控制监听、循环和位置。播放时另一边自动暂停。\n空格播放或暂停，Esc 停止两边。点击波形定位，滚轮缩放。\nP / N 选择上一段或下一段有声片段。\n拖动框选，拖边界微调，Shift 重新框选，右键恢复全段。\n从预览区右上角拖出 WAV 到 DAW 或加工区，也可按 Enter 载入。\n\n" +
         "R 切换加工区反转，再按一次恢复。\n上下拖动数值和旋钮，Shift 慢调，双击复位。\n调整音高和速率会写入样本，监听音量只影响试听。\n裁剪会将当前选区的效果固化为新输入，原文件不变。\n\n" +
         "按住拖出按钮投放 WAV，单击可另存。拖出文件会保留在\n" + Library.Renders + "\nDAW 工程可能引用这些文件，请勿直接清空。",
         "CYEKSoundFactory   /   操作指南");
@@ -206,6 +206,7 @@ public partial class MainWindow : Window
             Files.SelectedItem = items.FirstOrDefault(x => x.Path == last) ?? items[0];
             Files.ScrollIntoView(Files.SelectedItem);
         }
+        else ClearPreview();
     }
     void SetMinimum(int n)
     {
@@ -232,13 +233,19 @@ public partial class MainWindow : Window
         SaveLibrary();
         if (n < minimum) Filter(); else Files.Items.Refresh();
     }
-    async void Selected(object sender, SelectionChangedEventArgs e)
+    void ClearPreview()
     {
-        int seq = ++loadSequence;
+        loadSequence++;
         monitor.Stop(false);
         previewJob.Cancel(); source = audition = indexed = null;
-        Preview.Set(null); Send.IsEnabled = DragClip.IsEnabled = false;
+        Preview.Set(null); DragClip.IsEnabled = false;
         ClipName.Text = Metadata.Text = Range.Text = "";
+        ClipName.ToolTip = null;
+    }
+    async void Selected(object sender, SelectionChangedEventArgs e)
+    {
+        ClearPreview();
+        int seq = loadSequence;
         if (Files.SelectedItem is not Entry entry) return;
         ClipName.Text = entry.Name; ClipName.ToolTip = $"{entry.Path}\n{entry.SampleRate}  ·  {entry.Depth}  ·  {entry.Layout}";
         rackActive = false;

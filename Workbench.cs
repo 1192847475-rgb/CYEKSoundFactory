@@ -70,7 +70,7 @@ public partial class MainWindow
             wave.Seek += x => Play(wave.Factory, x);
             wave.Released += () => { if (monitor.IsPlaying(wave.Factory)) Play(wave.Factory); };
         }
-        Send.IsEnabled = DragClip.IsEnabled = false;
+        DragClip.IsEnabled = false;
     }
 
     async Task RenderPreview(bool auto)
@@ -80,14 +80,14 @@ public partial class MainWindow
         var clip = source;
         var s = new Settings(PreviewPitch.Value, 1 / PreviewSpeed.Value);
         audition = null;
-        Send.IsEnabled = DragClip.IsEnabled = false;
+        DragClip.IsEnabled = false;
         try
         {
             if (s != new Settings()) await Task.Delay(45, token);
             var next = await Task.Run(() => Engine.Render(clip, s, token), token);
             if (token.IsCancellationRequested) return;
             audition = next;
-            Send.IsEnabled = DragClip.IsEnabled = true;
+            DragClip.IsEnabled = true;
             if (auto && !monitor.IsPlaying(true)) Play(false);
             else if (monitor.IsPlaying(false)) Play(false, monitor.Position(false));
         }

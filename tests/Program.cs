@@ -174,7 +174,21 @@ class Checks
                 await Task.Delay(400);
                 Shot("Preview");
                 view.SelectRegion(.10, .65);
-                Click("Send"); await Task.Delay(250);
+                var handle = Find<Button>("DragClip");
+                void CheckPreviewHandle()
+                {
+                    var pane = Find<DockPanel>("LeftPane");
+                    var p = handle.TranslatePoint(new Point(), pane);
+                    Check(handle.IsEnabled && handle.IsVisible && p.Y < 15 &&
+                        pane.ActualWidth - p.X - handle.ActualWidth < 16 && handle.ActualHeight <= 34,
+                        "compact preview WAV handle at top right");
+                }
+                CheckPreviewHandle();
+                var dropZone = Find<Grid>("DropZone");
+                dropZone.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
+                    System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left)
+                    { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+                await Task.Delay(250);
                 var rack = Find<WaveView>("Output");
                 var cut = view.Audio!.Slice(.1, .65);
                 Check(rack.Audio != null && rack.Audio.Data.SequenceEqual(cut.Data), "send selection to rack");
@@ -213,6 +227,7 @@ class Checks
                 EnableCut("LowOn", false); EnableCut("HighOn", false); Click("FilterMode"); await Task.Delay(400);
                 w.Width = 853; w.Height = 1018; await Task.Delay(240);
                 Shot("Half");
+                CheckPreviewHandle();
                 Check(Find<Dial>("PreviewPitch").Value == 0 && Find<Dial>("PreviewSpeed").Value == 1 && Find<Dial>("PreviewSpeed").ActualHeight >= 80, "preview dials displayed and initialized");
                 Check(view.ActualWidth > 600 && rack.ActualWidth > 670 && view.ActualHeight > 55 && rack.ActualHeight > 60, "half screen waveform layout");
                 Click("BrowseToggle"); await Task.Delay(150); Shot("Folders");
@@ -228,6 +243,7 @@ class Checks
                 method.Invoke(w, new object[] { selected, 4 });
                 Check(Library.Load<Library>("library.json").Ratings[selected.Path] == 4, "rating persisted");
                 Find<TextBox>("Search").Text = "__not_a_sound_file__";
+                Check(!handle.IsEnabled, "preview export disabled without source");
                 Check(files.Items.Count == 0 && rack.Audio != null, "search, rack independence");
             }
             catch (Exception e) { error = e; }

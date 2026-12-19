@@ -91,7 +91,16 @@
 <DockPanel x:Name="LeftPane" Background="#1D212A">
     <DockPanel DockPanel.Dock="Top" Margin="13,0,9,0" Height="49">
         <TextBlock Text="样本预览" FontWeight="SemiBold" FontSize="16" Foreground="{StaticResource Mint}"/>
-        <Button x:Name="Send" DockPanel.Dock="Right" Content="送入加工  →" Foreground="{StaticResource Mint}" Background="#26403E" Height="32" Click="SendClick"/>
+        <Button x:Name="DragClip" DockPanel.Dock="Right" Height="32" Padding="8,0" Margin="4,0,2,0"
+                Background="#26403E" Foreground="{StaticResource Mint}" BorderBrush="#40796D"
+                PreviewMouseMove="HandleMove" PreviewMouseLeftButtonDown="HandleDown" Click="SaveClick"
+                AutomationProperties.Name="拖出预览 WAV" ToolTip="拖出选区或整段 WAV 到加工区或 DAW · 单击另存 · Enter 送入加工">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xEDE1;" FontFamily="{StaticResource Icons}" FontSize="15"/>
+                <TextBlock Text="拖出" FontSize="12" FontWeight="SemiBold" Margin="6,0,4,0"/>
+                <TextBlock Text="WAV" FontFamily="Consolas" FontSize="12"/>
+            </StackPanel>
+        </Button>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="5,0,3,0">
             <TextBlock FontFamily="{StaticResource Icons}" Text="&#xE767;" Foreground="{StaticResource Dim}"/>
             <Slider x:Name="Volume" Width="56" Margin="6,0" VerticalAlignment="Center" Minimum="-60" Maximum="0" Value="-12" ToolTip="样本预览监听音量，不写入文件" ValueChanged="VolumeChanged">
@@ -110,7 +119,6 @@
         <Button x:Name="PreviewPlay" FontFamily="{StaticResource Icons}" Content="&#xE768;" Foreground="#112721" Background="{StaticResource Mint}" Click="PlayPreview" ToolTip="播放 / 暂停  Space"/>
         <Button x:Name="PreviewStop" Style="{StaticResource Icon}" Content="&#xE71A;" Click="Stop" ToolTip="停止样本预览"/>
         <ToggleButton x:Name="PreviewLoop" Content="循环" Click="LoopChanged" ToolTip="预览循环 · 有选区时只循环选区"/>
-        <Button x:Name="DragClip" DockPanel.Dock="Right" Content="⠿  拖出" PreviewMouseMove="HandleMove" PreviewMouseLeftButtonDown="HandleDown" Click="SaveClick" ToolTip="拖出独立 WAV，单击另存"/>
         <TextBlock x:Name="Metadata" Margin="6,0,9,0" DockPanel.Dock="Right" FontSize="12" Foreground="{StaticResource Dim}"/>
         <TextBlock x:Name="Range" Margin="5,0" FontSize="12" HorizontalAlignment="Center" Foreground="{StaticResource Mint}" FontFamily="Consolas"/>
     </DockPanel>
