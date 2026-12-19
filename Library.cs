@@ -5,8 +5,17 @@ using System.Windows.Media;
 
 namespace CYEKSoundFactory;
 
-public sealed record Entry(string Path, long Modified, long Bytes, double Seconds, int Rate, int Channels, int Bits)
+// WPF indexes selected rows by hash. Loading peaks or changing a rating must
+// never change a row's identity while it is in the selection.
+public sealed class Entry(string path, long modified, long bytes, double seconds, int rate, int channels, int bits)
 {
+    public string Path { get; init; } = path;
+    public long Modified { get; init; } = modified;
+    public long Bytes { get; init; } = bytes;
+    public double Seconds { get; init; } = seconds;
+    public int Rate { get; init; } = rate;
+    public int Channels { get; init; } = channels;
+    public int Bits { get; init; } = bits;
     public string Name => System.IO.Path.GetFileNameWithoutExtension(Path);
     public string Folder => System.IO.Path.GetDirectoryName(Path)!;
     public string Format => System.IO.Path.GetExtension(Path).TrimStart('.').ToUpperInvariant();

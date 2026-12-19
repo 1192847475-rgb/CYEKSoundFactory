@@ -217,8 +217,25 @@ class Checks
                     files.SelectedIndex = 1;
                     await Task.Delay(300);
                     Check(bus.IsPlaying(false), "automatic preview on selection");
-                    bus.Start(view.Audio!, true, true, 0, 1);
+                    var expected = (Entry)files.Items[1];
+                    Check(files.SelectedItems.Count == 1 && ReferenceEquals(files.SelectedItem, expected)
+                        && view.Audio!.Data.SequenceEqual(SoundFile.Read(expected.Path).Data),
+                        "selection and preview switch after the first thumbnail loads");
+                    var samples = new float[4096];
+                    bus.Read(samples, 0, samples.Length);
+                    using var reference = new CYEKSoundFactory.Monitor(offline: true);
+                    reference[false].Volume = bus[false].Volume;
+                    reference.Start(SoundFile.Read(expected.Path), false, false, 0, 1);
+                    var correct = new float[samples.Length];
+                    reference.Read(correct, 0, correct.Length);
+                    Check(samples.SequenceEqual(correct), "preview outputs the second file's PCM");
                     files.SelectedIndex = 0;
+                    files.SelectedIndex = 1;
+                    files.SelectedIndex = 0;
+                    await Task.Delay(300);
+                    Check(view.Audio!.Data.SequenceEqual(SoundFile.Read(((Entry)files.Items[0]).Path).Data), "rapid switches use final selection");
+                    bus.Start(view.Audio!, true, true, 0, 1);
+                    files.SelectedIndex = 1;
                     await Task.Delay(300);
                     Check(bus.IsPlaying(true), "automatic preview respects rack playback");
                     bus.Stop(true);
