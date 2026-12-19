@@ -86,7 +86,7 @@ public partial class MainWindow
         bool narrow = stacked == true;
         BrowseToggle.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
         BrowseToggle.Content = showFolders ? "‹  收起目录" : "☰  素材库";
-        Side.Visibility = SideSplit.Visibility = showFolders ? Visibility.Visible : Visibility.Collapsed;
+        FolderTarget.Visibility = SideSplit.Visibility = showFolders ? Visibility.Visible : Visibility.Collapsed;
         var column = Browser.ColumnDefinitions[0];
         column.MinWidth = showFolders ? 175 : 0;
         column.MaxWidth = narrow ? 260 : 440;

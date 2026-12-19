@@ -223,7 +223,7 @@ class Checks
                     Check(bus.IsPlaying(true), "automatic preview respects rack playback");
                     bus.Stop(true);
                 }
-                Check(Find<TreeView>("Folders").TranslatePoint(new Point(),Find<DockPanel>("Side")).Y<=56 && Find<TextBlock>("TotalFiles").Text==files.Items.Count.ToString("N0"),"one-row library count and compact folder header");
+                Check(Find<TreeView>("Folders").TranslatePoint(new Point(), Find<DockPanel>("Side")).Y <= 56 && Find<TextBlock>("TotalFiles").Text == files.Items.Count.ToString("N0"), "one-row library count and compact folder header");
                 Shot("Preview");
                 object? Call(string method, params object[] args) => typeof(MainWindow).GetMethod(method, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(w, args);
                 var busy = (long)Call("BeginBusy", "正在加载素材库", "正在建立索引…", true)!;
@@ -327,6 +327,15 @@ class Checks
                 Find<TextBox>("Search").Text = "__not_a_sound_file__";
                 Check(!handle.IsEnabled, "preview export disabled without source");
                 Check(files.Items.Count == 0 && rack.Audio != null, "search, rack independence");
+                var root = Path.Combine(home, "DropTest");
+                var nested = Directory.CreateDirectory(Path.Combine(root, "Subfolder")).FullName;
+                SoundFile.Write(Path.Combine(nested, "one.wav"), cut);
+                var paths = new[] { root, root };
+                await (Task)Call("ImportFolders", (object)paths)!;
+                Check(files.Items.Count == 1 && Find<TextBox>("Search").Text == "", "folder import clears filters and scans subfolders");
+                SoundFile.Write(Path.Combine(nested, "two.wav"), cut);
+                await (Task)Call("ImportFolders", (object)new[] { root })!;
+                Check(files.Items.Count == 2 && Library.Load<Library>("library.json").Roots.Count(p => p == root) == 1, "folder re-drop indexes new samples without duplication");
             }
             catch (Exception e) { error = e; }
             finally { w.Close(); }

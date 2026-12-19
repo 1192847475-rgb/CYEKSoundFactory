@@ -100,9 +100,7 @@ public partial class MainWindow : Window
     {
         var d = new OpenFolderDialog { Title = "添加素材库文件夹", Multiselect = true };
         if (d.ShowDialog(this) != true) return;
-        foreach (var folder in d.FolderNames) AddRoot(folder);
-        Search.Clear(); SetMinimum(0);
-        await Rescan();
+        await ImportFolders(d.FolderNames);
     }
     async void Refresh(object sender, RoutedEventArgs e) => await Rescan();
     async Task Rescan()
@@ -302,13 +300,39 @@ public partial class MainWindow : Window
     {
         if (ParentOf<DataGridRow>(e.OriginalSource) != null && ParentOf<Stars>(e.OriginalSource) == null) Play(false);
     }
+    static string[] DropFolders(IDataObject data) =>
+        data.GetData(DataFormats.FileDrop) is string[] files
+            ? files.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [];
+    void FolderOver(object sender, DragEventArgs e)
+    {
+        bool accepted = !Busy.IsVisible && DropFolders(e.Data).Length > 0;
+        FolderHint.Visibility = accepted ? Visibility.Visible : Visibility.Collapsed;
+        e.Effects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+    void FolderLeave(object sender, DragEventArgs e) => FolderHint.Visibility = Visibility.Collapsed;
+    async Task ImportFolders(string[] paths)
+    {
+        paths = paths.Select(Path.TrimEndingDirectorySeparator).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        foreach (var path in paths) AddRoot(path);
+        if (paths.Length > 1) library.LastFolder = null;
+        ready = false;
+        Search.Clear();
+        Hint.Visibility = Visibility.Visible;
+        ready = true;
+        minimum = 0;
+        RatingFilter.Content = "☆  全部星级  ▾";
+        await Rescan();
+    }
     async void ExternalDrop(object sender, DragEventArgs e)
     {
-        if (e.Data.GetData(DataFormats.FileDrop) is not string[] files) return;
-        var paths = files.Where(Directory.Exists).ToArray();
+        FolderHint.Visibility = Visibility.Collapsed;
+        e.Handled = true;
+        if (Busy.IsVisible) return;
+        var paths = DropFolders(e.Data);
         if (paths.Length == 0) { Status.Text = "请将单个音频文件拖到右下角加工区"; return; }
-        foreach (var path in paths) AddRoot(path);
-        await Rescan();
+        e.Effects = DragDropEffects.Copy;
+        await ImportFolders(paths);
     }
     Clip? indexed;
     List<(double A, double B)> regions = [];

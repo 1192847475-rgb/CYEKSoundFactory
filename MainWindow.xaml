@@ -52,6 +52,7 @@
 </Grid>
 <Grid x:Name="Browser" Grid.Row="1" Background="#181B22">
 <Grid.ColumnDefinitions><ColumnDefinition Width="272" MinWidth="155" MaxWidth="360"/><ColumnDefinition Width="4"/><ColumnDefinition/></Grid.ColumnDefinitions>
+<Grid x:Name="FolderTarget" Background="#1D2028" AllowDrop="True" PreviewDragEnter="FolderOver" PreviewDragOver="FolderOver" PreviewDragLeave="FolderLeave" PreviewDrop="ExternalDrop">
 <DockPanel x:Name="Side" Background="#1D2028">
     <Border DockPanel.Dock="Top" Height="55" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
         <DockPanel Margin="8,0,6,0">
@@ -73,6 +74,14 @@
         </TreeView.Resources>
     </TreeView>
 </DockPanel>
+<Border x:Name="FolderHint" Visibility="Collapsed" IsHitTestVisible="False" Background="#EA183432" BorderBrush="{StaticResource Mint}" BorderThickness="2" CornerRadius="7" Margin="5">
+    <StackPanel VerticalAlignment="Center">
+        <TextBlock Text="&#xE838;" HorizontalAlignment="Center" FontFamily="{StaticResource Icons}" FontSize="27" Foreground="{StaticResource Mint}"/>
+        <TextBlock Text="松开以自动扫描" HorizontalAlignment="Center" Margin="0,12,0,5" FontSize="15" FontWeight="SemiBold"/>
+        <TextBlock Text="包含所有子文件夹" HorizontalAlignment="Center" FontSize="12" Foreground="{StaticResource Mint}"/>
+    </StackPanel>
+</Border>
+</Grid>
 <GridSplitter x:Name="SideSplit" Grid.Column="1" Width="4" Background="#11141A" HorizontalAlignment="Stretch"/>
 <DockPanel Grid.Column="2">
     <DockPanel DockPanel.Dock="Top" Margin="14,0,12,0" Height="55">
