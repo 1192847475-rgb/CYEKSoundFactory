@@ -17,6 +17,7 @@ public class Session
 {
     public string? Source { get; set; }
     public string Query { get; set; } = "";
+    public int ExactRating { get; set; }
     public int Rating { get; set; }
     public double A { get; set; }
     public double B { get; set; } = 1;
@@ -91,6 +92,7 @@ public partial class MainWindow
             Source = (Files.SelectedItem as Entry)?.Path,
             Query = Search.Text,
             Rating = minimum,
+            ExactRating = exact,
             A = Preview.A,
             B = Preview.B,
             Pitch = PreviewPitch.Value,
@@ -138,7 +140,7 @@ public partial class MainWindow
         }
         PreviewPitch.SetValueDirect(state.Pitch); PreviewSpeed.SetValueDirect(state.Speed);
         PreviewLoop.IsChecked = state.Loop; RackLoop.IsChecked = state.RackLoop;
-        minimum = state.Rating;
+        minimum = state.Rating; exact = state.ExactRating;
         RatingFilter.Content = minimum == 0 ? "☆  全部星级  ▾" : $"★  {minimum} 星及以上  ▾";
         Search.Text = state.Query;
     }

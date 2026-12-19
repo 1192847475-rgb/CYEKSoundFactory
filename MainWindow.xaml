@@ -66,6 +66,12 @@
             </Button>
         </DockPanel>
     </Border>
+    <Border DockPanel.Dock="Bottom" BorderBrush="#343945" BorderThickness="0,1,0,0" Padding="6,8,6,9">
+        <StackPanel>
+            <TextBlock Text="星级索引" Foreground="{StaticResource Dim}" FontSize="12" Margin="5,0,0,6"/>
+            <UniformGrid x:Name="StarIndex" Columns="5" Height="47"/>
+        </StackPanel>
+    </Border>
     <TreeView x:Name="Folders" Background="Transparent" BorderThickness="0" Margin="8,0,3,8" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectedItemChanged="FolderChanged">
         <TreeView.Resources>
             <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#2B4949"/>

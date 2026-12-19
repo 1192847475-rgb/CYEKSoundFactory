@@ -324,6 +324,14 @@ class Checks
                 var method = typeof(MainWindow).GetMethod("Rate", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
                 method.Invoke(w, new object[] { selected, 4 });
                 Check(Library.Load<Library>("library.json").Ratings[selected.Path] == 4, "rating persisted");
+                var stars = Find<System.Windows.Controls.Primitives.UniformGrid>("StarIndex");
+                void Star(int n) => ((Button)stars.Children[n - 1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Star(4);
+                Check(stars.Children.Count == 5 && files.Items.Count == 1 && files.SelectedItem == selected, "exact star index shows 4-star row");
+                Star(3);
+                Check(files.Items.Count == 0, "exact star index excludes 4-star rows from 3 stars");
+                Star(3);
+                Check(files.Items.Count > 0, "repeat star click clears category");
                 Find<TextBox>("Search").Text = "__not_a_sound_file__";
                 Check(!handle.IsEnabled, "preview export disabled without source");
                 Check(files.Items.Count == 0 && rack.Audio != null, "search, rack independence");

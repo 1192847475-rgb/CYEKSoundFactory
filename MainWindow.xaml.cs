@@ -14,7 +14,43 @@ public partial class MainWindow : Window
     readonly Monitor monitor = new(offline: AppContext.GetData("TestHome") != null);
     readonly DispatcherTimer tick = new() { Interval = TimeSpan.FromMilliseconds(25) };
     List<Entry> entries = [];
-    int minimum;
+    int minimum, exact;
+    void InitStarIndex()
+    {
+        for (int i = 1; i <= 5; i++)
+        {
+            int stars = i;
+            var content = new StackPanel();
+            content.Children.Add(new TextBlock { Text = $"{i}★", Foreground = Paint.Amber, FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center });
+            content.Children.Add(new TextBlock { Text = "0", Margin = new Thickness(0, 2, 0, 0), FontFamily = new FontFamily("Consolas"), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center });
+            var button = new Button { Content = content, Padding = new Thickness(0), Height = 47, Margin = new Thickness(1, 0, 1, 0) };
+            button.Click += (_, _) =>
+            {
+                exact = exact == stars ? 0 : stars;
+                minimum = 0;
+                if (Folders.SelectedItem is TreeViewItem folder) folder.IsSelected = false;
+                library.LastFolder = null;
+                RefreshIndex();
+                Filter();
+            };
+            StarIndex.Children.Add(button);
+        }
+    }
+    void RefreshIndex()
+    {
+        var counts = new int[6];
+        foreach (var item in entries) if (item.Rating is >= 1 and <= 5) counts[item.Rating]++;
+        for (int i = 1; i <= 5; i++)
+        {
+            var button = (Button)StarIndex.Children[i - 1];
+            var label = (TextBlock)((StackPanel)button.Content).Children[1];
+            label.Text = counts[i] >= 1000 ? $"{counts[i] / 1000d:0.#}k" : counts[i].ToString();
+            button.ToolTip = $"全部素材中恰好 {i} 星的音效 · {counts[i]:N0} 个";
+            button.Background = Paint.Color(exact == i ? "#523C28" : "#282D37");
+            button.BorderBrush = exact == i ? Paint.Amber : Brushes.Transparent;
+        }
+        RatingFilter.Content = exact > 0 ? $"★  仅 {exact} 星  ▾" : minimum == 0 ? "☆  全部星级  ▾" : $"★  {minimum} 星及以上  ▾";
+    }
     bool ready, rebuilding;
     CancellationTokenSource scan = new();
     int loadSequence;
@@ -33,6 +69,7 @@ public partial class MainWindow : Window
             PreviewDials.Width = Math.Clamp(LeftPane.ActualWidth * .27, 151, 192);
         };
         Shell.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent, new System.Windows.Controls.Primitives.DragCompletedEventHandler(RememberSplit));
+        InitStarIndex();
         InitRack();
         ApplyScale(library.UiPercent);
         Volume.Value = library.MonitorDb;
@@ -124,6 +161,7 @@ public partial class MainWindow : Window
             entries = data.Items;
             foreach (var item in entries) item.Rating = library.Ratings.GetValueOrDefault(item.Path);
             BuildTree();
+            RefreshIndex();
             Filter();
             Status.Text = $"素材库   {entries.Count:N0} 个音效" + (data.Failed > 0 ? $"    ·    跳过 {data.Failed} 个不可读项目" : "");
         }
@@ -179,12 +217,13 @@ public partial class MainWindow : Window
     void FolderChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
         if (rebuilding || e.NewValue is not TreeViewItem node) return;
+        if (exact != 0) { exact = 0; RefreshIndex(); }
         library.LastFolder = (string)node.Tag; Filter();
     }
     void ShowAll(object sender, RoutedEventArgs e)
     {
         if (Folders.SelectedItem is TreeViewItem node) node.IsSelected = false;
-        library.LastFolder = null; Filter();
+        library.LastFolder = null; SetMinimum(0);
     }
     void EmptyClick(object sender, RoutedEventArgs e)
     {
@@ -203,7 +242,7 @@ public partial class MainWindow : Window
         var folder = library.LastFolder;
         var prefix = folder == null ? "" : Path.EndsInDirectorySeparator(folder) ? folder : folder + Path.DirectorySeparatorChar;
         var tokens = Search.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var items = entries.Where(x => x.Rating >= minimum && x.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+        var items = entries.Where(x => (exact > 0 ? x.Rating == exact : x.Rating >= minimum) && x.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
             && tokens.All(t => x.Path.Contains(t, StringComparison.OrdinalIgnoreCase))).ToList();
         var last = resume?.Source ?? (Files.SelectedItem as Entry)?.Path;
         Files.ItemsSource = items;
@@ -221,8 +260,7 @@ public partial class MainWindow : Window
     }
     void SetMinimum(int n)
     {
-        minimum = n;
-        RatingFilter.Content = n == 0 ? "☆  全部星级  ▾" : $"★  {n} 星及以上  ▾";
+        minimum = n; exact = 0; RefreshIndex();
         Filter();
     }
     void FilterStars(object sender, RoutedEventArgs e)
@@ -231,7 +269,7 @@ public partial class MainWindow : Window
         for (int i = 0; i <= 5; i++)
         {
             int n = i;
-            var opt = new MenuItem { Header = i == 0 ? "全部星级" : $"{i} 星及以上", IsChecked = i == minimum };
+            var opt = new MenuItem { Header = i == 0 ? "全部星级" : $"{i} 星及以上", IsChecked = exact == 0 && i == minimum };
             opt.Click += (_, _) => SetMinimum(n);
             menu.Items.Add(opt);
         }
@@ -242,7 +280,8 @@ public partial class MainWindow : Window
         item.Rating = n;
         if (n == 0) library.Ratings.Remove(item.Path); else library.Ratings[item.Path] = n;
         SaveLibrary();
-        if (n < minimum) Filter(); else Files.Items.Refresh();
+        RefreshIndex();
+        if (n < minimum || exact > 0) Filter(); else Files.Items.Refresh();
     }
     void ClearPreview()
     {
@@ -320,7 +359,7 @@ public partial class MainWindow : Window
         Search.Clear();
         Hint.Visibility = Visibility.Visible;
         ready = true;
-        minimum = 0;
+        exact = 0; minimum = 0;
         RatingFilter.Content = "☆  全部星级  ▾";
         await Rescan();
     }
