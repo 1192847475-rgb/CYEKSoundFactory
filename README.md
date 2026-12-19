@@ -1,8 +1,8 @@
 # CYEKSoundFactory 音效工厂
 
-Windows x64 个人音效工作台 · **v0.1beta 测试版**
+Windows x64 个人音效工作台 · **v0.1beta2 测试版**
 
-[下载 Windows x64 软件包](https://github.com/1192847475-rgb/CYEKSoundFactory/releases/download/v0.1beta/CYEKSoundFactory-v0.1beta-win-x64.zip) · [版本说明](https://github.com/1192847475-rgb/CYEKSoundFactory/releases/tag/v0.1beta)
+[下载 Windows x64 软件包](https://github.com/1192847475-rgb/CYEKSoundFactory/releases/download/v0.1beta2/CYEKSoundFactory-v0.1beta2-win-x64.zip) · [版本说明](https://github.com/1192847475-rgb/CYEKSoundFactory/releases/tag/v0.1beta2)
 
 解压全部文件到自己有写入权限的文件夹，双击 CYEKSoundFactory.exe。需要 [.NET 8 Desktop Runtime x64](https://dotnet.microsoft.com/zh-cn/download/dotnet/8.0)。GitHub 的 Source code 压缩包仅含开发源文件。
 
@@ -10,7 +10,9 @@ Windows x64 个人音效工作台 · **v0.1beta 测试版**
 
 默认最大化显示，素材库在上，预览和加工左右排列。点标题栏「半屏」靠左，Shift + 单击靠右，双击标题栏空白处恢复最大化。窄窗口把预览与加工上下排列，可用「素材库」按钮展开目录。拖动分隔条调整各区大小。
 
-## v0.1beta 的工作区与更新
+## v0.1beta2 的工作区与更新
+
+本次修复了波形缩略图加载后切换素材仍播放第一条音效的问题。快速切换时，预览跟随最后选中的样本。
 
 - 选中音效后默认自动试听。启动索引不会自行播放，加工区播放时浏览素材也不会打断它。可在设置中关闭自动试听。
 - 右上双表显示监听音量之前的 400 ms 瞬时响度（LUFS-M）和采样峰值（界面简写 ds，数值以数字满刻度为参照，带显示衰减）。按 48 kHz 双声道输出计算，非整段综合响度或真峰值。参考 [ITU-R BS.1770](https://www.itu.int/rec/R-REC-BS.1770) 和 [EBU 3341](https://tech.ebu.ch/publications/tech3341)。

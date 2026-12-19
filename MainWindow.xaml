@@ -1,5 +1,5 @@
 <Window x:Class="CYEKSoundFactory.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:CYEKSoundFactory"
- Title="CYEKSoundFactory  ·  音效工厂  v0.1beta 测试版" Width="1450" Height="925" MinWidth="740" MinHeight="720"
+ Title="CYEKSoundFactory  ·  音效工厂  v0.1beta2 测试版" Width="1450" Height="925" MinWidth="740" MinHeight="720"
  WindowStartupLocation="CenterScreen" Background="#101218" Foreground="#EAF0F6" FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="15"
  UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" AllowDrop="True" Drop="ExternalDrop" PreviewKeyDown="Keys">
 <WindowChrome.WindowChrome><WindowChrome CaptionHeight="48" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
@@ -44,7 +44,7 @@
             <Button Content="关于" Background="Transparent" Click="MenuClick" Tag="About"/>
             <Button Content="帮助" Background="Transparent" Click="MenuClick" Tag="Help"/>
             <Border Width="1" Height="15" Background="#3C4653" Margin="6,0,13,0"/>
-            <TextBlock FontFamily="Consolas" FontSize="12" Foreground="#98A6B9" Text="v0.1beta"/>
+            <TextBlock FontFamily="Consolas" FontSize="12" Foreground="#98A6B9" Text="v0.1beta2"/>
         </StackPanel>
         <local:MeterView x:Name="Meters" HorizontalAlignment="Right" Width="340" ToolTip="监听前 · 400 ms 瞬时响度 / 采样峰值"/>
     </DockPanel>
@@ -258,7 +258,7 @@
 </Grid>
 <DockPanel Grid.Row="4" Margin="13,0">
     <TextBlock Text="●" Foreground="{StaticResource Mint}" FontSize="10" Margin="0,0,7,0"/>
-    <TextBlock x:Name="Shortcuts" DockPanel.Dock="Right" Foreground="#8691A4" FontSize="12" Text="R  反转     ·     P / N  自动分段     ·     Space  播放 / 暂停     ·     Esc  停止     ·     F1  帮助      |      v0.1beta"/>
+    <TextBlock x:Name="Shortcuts" DockPanel.Dock="Right" Foreground="#8691A4" FontSize="12" Text="R  反转     ·     P / N  自动分段     ·     Space  播放 / 暂停     ·     Esc  停止     ·     F1  帮助      |      v0.1beta2"/>
     <TextBlock x:Name="Status" Foreground="#AAB6C5" FontSize="12" Margin="0,0,15,0"/>
 </DockPanel>
 <Grid x:Name="Busy" Grid.RowSpan="5" Visibility="Collapsed" Panel.ZIndex="100" Background="#80101319" WindowChrome.IsHitTestVisibleInChrome="True">
