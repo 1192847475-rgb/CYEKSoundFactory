@@ -1,0 +1,220 @@
+<Window x:Class="CYEKSoundFactory.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:CYEKSoundFactory"
+ Title="CYEKSoundFactory  ·  音效工厂" Width="1450" Height="925" MinWidth="740" MinHeight="720"
+ WindowStartupLocation="CenterScreen" Background="#101218" Foreground="#EAF0F6" FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="15"
+ UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" AllowDrop="True" Drop="ExternalDrop" PreviewKeyDown="Keys">
+<WindowChrome.WindowChrome><WindowChrome CaptionHeight="48" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
+<Grid x:Name="Shell">
+<Grid.RowDefinitions><RowDefinition Height="62"/><RowDefinition Height="7*" MinHeight="230"/><RowDefinition Height="6"/><RowDefinition Height="3*" MinHeight="250"/><RowDefinition Height="30"/></Grid.RowDefinitions>
+<Border Background="#1B1E26" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+<DockPanel Margin="16,0,7,0">
+    <StackPanel Orientation="Horizontal" Width="222">
+        <Path Stroke="{StaticResource Mint}" StrokeThickness="3.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" VerticalAlignment="Center" Data="M1,11 L1,16 M7,6 L7,21 M13,1 L13,26 M19,9 L19,18 M25,4 L25,23 M31,11 L31,16"/>
+        <TextBlock Margin="12,0,0,0" FontSize="18" FontWeight="SemiBold"><Run Foreground="{StaticResource Mint}">CYEK</Run><Run>SoundFactory</Run></TextBlock>
+    </StackPanel>
+    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" WindowChrome.IsHitTestVisibleInChrome="True">
+        <Button x:Name="Half" Content="半屏" Click="HalfWindow" ToolTip="靠左半屏 · 按住 Shift 靠右半屏"/>
+        <Button Style="{StaticResource Icon}" Content="&#xE838;" ToolTip="打开拖出文件目录" Click="OpenRenders"/>
+        <Button Style="{StaticResource Icon}" Content="&#xE897;" ToolTip="操作指南  F1" Click="Help"/>
+        <Border Background="#414752" Width="1" Height="18" Margin="10,0"/>
+        <Button Style="{StaticResource Icon}" Width="34" Content="&#xE921;" Click="Minimize"/>
+        <Button Style="{StaticResource Icon}" Width="34" Content="&#xE922;" Click="Maximize"/>
+        <Button Style="{StaticResource Icon}" Width="34" Content="&#xE8BB;" Click="Exit"/>
+    </StackPanel>
+    <Border x:Name="SearchBar" HorizontalAlignment="Left" Width="470" WindowChrome.IsHitTestVisibleInChrome="True" Height="38" CornerRadius="6" Background="#11141B" BorderBrush="#363D4A" BorderThickness="1">
+        <DockPanel>
+            <TextBlock FontFamily="{StaticResource Icons}" Foreground="{StaticResource Dim}" Text="&#xE721;" Margin="11,0,9,0"/>
+            <Button DockPanel.Dock="Right" Style="{StaticResource Icon}" FontSize="12" Content="&#xE711;" ToolTip="清空搜索" Click="ClearSearch"/>
+            <Grid>
+                <TextBlock x:Name="Hint" Text="搜索文件名或路径，空格分词                         Ctrl + F" Foreground="#818D9E"/>
+                <TextBox x:Name="Search" Background="Transparent" Foreground="White" CaretBrush="White" VerticalContentAlignment="Center" BorderThickness="0" TextChanged="SearchChanged"/>
+            </Grid>
+        </DockPanel>
+    </Border>
+</DockPanel>
+</Border>
+<Grid x:Name="Browser" Grid.Row="1" Background="#181B22">
+<Grid.ColumnDefinitions><ColumnDefinition Width="272" MinWidth="155" MaxWidth="360"/><ColumnDefinition Width="4"/><ColumnDefinition/></Grid.ColumnDefinitions>
+<DockPanel x:Name="Side" Background="#1D2028">
+    <DockPanel DockPanel.Dock="Top" Height="55" Margin="16,0,10,0">
+        <Button DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE72C;" ToolTip="刷新索引  F5" Click="Refresh"/>
+        <TextBlock Text="素材库" FontWeight="SemiBold" FontSize="15"/>
+    </DockPanel>
+    <Button DockPanel.Dock="Top" Margin="12,0,12,12" Foreground="{StaticResource Mint}" Background="#233C3C" Height="38" Click="AddFolder" Content="＋   添加音效文件夹"/>
+    <Button DockPanel.Dock="Top" x:Name="All" Margin="12,0,12,8" Height="35" Click="ShowAll" Content="全部音效"/>
+    <Border DockPanel.Dock="Top" Margin="15,6" Height="1" Background="{StaticResource Line}"/>
+    <TextBlock DockPanel.Dock="Top" Margin="16,8,0,6" Foreground="{StaticResource Dim}" FontSize="13" Text="文件夹"/>
+    <TreeView x:Name="Folders" Background="Transparent" BorderThickness="0" Margin="8,0,3,8" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectedItemChanged="FolderChanged">
+        <TreeView.Resources>
+            <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#2B4949"/>
+            <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#2B4949"/>
+            <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="#70E6CB"/>
+        </TreeView.Resources>
+    </TreeView>
+</DockPanel>
+<GridSplitter x:Name="SideSplit" Grid.Column="1" Width="4" Background="#11141A" HorizontalAlignment="Stretch"/>
+<DockPanel Grid.Column="2">
+    <DockPanel DockPanel.Dock="Top" Margin="14,0,12,0" Height="55">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <Button x:Name="RatingFilter" Click="FilterStars" Content="☆  全部星级  ▾" Foreground="{StaticResource Amber}" Width="123"/>
+            <ToggleButton x:Name="Auto" Content="自动试听" Click="AutoChanged" Margin="6,0,10,0"/>
+
+        </StackPanel>
+        <Button x:Name="BrowseToggle" Click="ToggleFolders" Margin="0,0,10,0" Content="☰  素材库" Visibility="Collapsed"/>
+        <TextBlock x:Name="Location" FontSize="15" FontWeight="SemiBold" Margin="0,0,12,0"/>
+    </DockPanel>
+    <Grid>
+    <DataGrid x:Name="Files" Background="#181B22" RowBackground="#181B22" AlternatingRowBackground="#1B1E26" BorderThickness="0" GridLinesVisibility="None" HeadersVisibility="Column" SelectionMode="Single" SelectionUnit="FullRow" IsReadOnly="True" AutoGenerateColumns="False" CanUserResizeRows="False" CanUserReorderColumns="False" ColumnHeaderHeight="38" RowHeight="41" EnableRowVirtualization="True" ScrollViewer.HorizontalScrollBarVisibility="Hidden" SelectionChanged="Selected" PreviewMouseLeftButtonDown="ListDown" PreviewMouseMove="ListMove" MouseDoubleClick="ListPlay">
+        <DataGrid.Columns>
+            <DataGridTemplateColumn Header="音效名称" SortMemberPath="Name" Width="460" MinWidth="145"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+                <DockPanel ToolTip="{Binding Path}"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE8D6;" Foreground="#7B8C9F" Margin="0,0,10,0"/><TextBlock Text="{Binding Name}"/></DockPanel>
+            </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+            <DataGridTemplateColumn Header="波形" Width="155" MinWidth="92" CanUserSort="False"><DataGridTemplateColumn.CellTemplate><DataTemplate><local:Spark Height="28"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+            <DataGridTextColumn Header="时长" Binding="{Binding Duration}" SortMemberPath="Seconds" Width="102"/>
+            <DataGridTextColumn Header="格式" Binding="{Binding Format}" Width="74"/>
+            <DataGridTextColumn Header="采样率" Binding="{Binding SampleRate}" SortMemberPath="Rate" Width="112"/>
+            <DataGridTextColumn Header="位深" Binding="{Binding Depth}" SortMemberPath="Bits" Width="83"/>
+            <DataGridTextColumn Header="声道" Binding="{Binding Layout}" SortMemberPath="Channels" Width="89"/>
+            <DataGridTemplateColumn Header="评分" SortMemberPath="Rating" Width="122"><DataGridTemplateColumn.CellTemplate><DataTemplate><local:Stars Width="90" Height="28" HorizontalAlignment="Left" Rate="Rate"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+        </DataGrid.Columns>
+    </DataGrid>
+    <StackPanel x:Name="NoFiles" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <TextBlock x:Name="EmptyText" FontSize="16" Foreground="{StaticResource Dim}" Margin="0,0,0,14" Text="拖入音效文件夹，开始建立素材库"/>
+        <Button x:Name="EmptyAction" Click="EmptyClick" Content="添加文件夹" Height="34"/>
+    </StackPanel>
+    </Grid>
+</DockPanel>
+</Grid>
+<GridSplitter Grid.Row="2" Height="6" Background="#0E1015" HorizontalAlignment="Stretch"/>
+<Grid Grid.Row="3" x:Name="Decks">
+<Grid.RowDefinitions><RowDefinition/><RowDefinition Height="0"/><RowDefinition Height="0"/></Grid.RowDefinitions>
+<Grid.ColumnDefinitions><ColumnDefinition Width="1*" MinWidth="395"/><ColumnDefinition Width="6"/><ColumnDefinition Width="2*" MinWidth="680"/></Grid.ColumnDefinitions>
+<DockPanel x:Name="LeftPane" Background="#1D212A">
+    <DockPanel DockPanel.Dock="Top" Margin="13,0,9,0" Height="49">
+        <TextBlock Text="样本预览" FontWeight="SemiBold" FontSize="16" Foreground="{StaticResource Mint}"/>
+        <Button x:Name="Send" DockPanel.Dock="Right" Content="送入加工  →" Foreground="{StaticResource Mint}" Background="#26403E" Height="32" Click="SendClick"/>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="5,0,3,0">
+            <TextBlock FontFamily="{StaticResource Icons}" Text="&#xE767;" Foreground="{StaticResource Dim}"/>
+            <Slider x:Name="Volume" Width="56" Margin="6,0" VerticalAlignment="Center" Minimum="-60" Maximum="0" Value="-12" ToolTip="样本预览监听音量，不写入文件" ValueChanged="VolumeChanged">
+                <Slider.Template><ControlTemplate TargetType="Slider">
+                <Track x:Name="PART_Track" Height="16">
+                    <Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge"><RepeatButton.Template><ControlTemplate><Border Background="{StaticResource Mint}" CornerRadius="2" Height="3"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
+                    <Track.Thumb><Thumb Width="10"><Thumb.Template><ControlTemplate><Ellipse Fill="#D7E5E6" Width="10" Height="10"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+                    <Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge"><RepeatButton.Template><ControlTemplate><Border Background="#434C5A" CornerRadius="2" Height="3"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
+                </Track></ControlTemplate></Slider.Template>
+            </Slider>
+            <TextBlock x:Name="Db" FontFamily="Consolas" FontSize="13" Width="54" Foreground="{StaticResource Dim}"/>
+        </StackPanel>
+        <TextBlock x:Name="ClipName" Margin="12,0" Foreground="#C0CAD6" FontSize="13"/>
+    </DockPanel>
+    <DockPanel DockPanel.Dock="Bottom" Height="48" Margin="9,0">
+        <Button x:Name="PreviewPlay" FontFamily="{StaticResource Icons}" Content="&#xE768;" Foreground="#112721" Background="{StaticResource Mint}" Click="PlayPreview" ToolTip="播放 / 暂停  Space"/>
+        <Button x:Name="PreviewStop" Style="{StaticResource Icon}" Content="&#xE71A;" Click="Stop" ToolTip="停止样本预览"/>
+        <ToggleButton x:Name="PreviewLoop" Content="循环" Click="LoopChanged" ToolTip="预览循环 · 有选区时只循环选区"/>
+        <Button x:Name="DragClip" DockPanel.Dock="Right" Content="⠿  拖出" PreviewMouseMove="HandleMove" PreviewMouseLeftButtonDown="HandleDown" Click="SaveClick" ToolTip="拖出独立 WAV，单击另存"/>
+        <TextBlock x:Name="Metadata" Margin="6,0,9,0" DockPanel.Dock="Right" FontSize="12" Foreground="{StaticResource Dim}"/>
+        <TextBlock x:Name="Range" Margin="5,0" FontSize="12" HorizontalAlignment="Center" Foreground="{StaticResource Mint}" FontFamily="Consolas"/>
+    </DockPanel>
+    <UniformGrid x:Name="PreviewDials" DockPanel.Dock="Right" Width="158" Columns="2" Background="#232D33" Margin="0,0,11,0">
+        <local:Dial x:Name="PreviewPitch" Tint="#5CE1C0"/>
+        <local:Dial x:Name="PreviewSpeed" Tint="#5CE1C0" Log="True"/>
+    </UniformGrid>
+    <local:WaveView x:Name="Preview" Margin="11,0,6,0" ToolTip="拖动框选 · 拖出选区 · Shift 重新框选 · 右键全选 · 滚轮缩放"/>
+</DockPanel>
+<GridSplitter x:Name="PaneSplit" Grid.Column="1" Width="6" Background="#0E1015" HorizontalAlignment="Stretch"/>
+<Grid x:Name="RightPane" Grid.Column="2" Background="#1D212A" AllowDrop="True" Drop="RackDrop" DragOver="RackOver">
+    <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Height="49" Margin="13,0,9,0">
+            <TextBlock Text="重采样加工" Foreground="{StaticResource Amber}" FontWeight="SemiBold" FontSize="16"/>
+            <StackPanel x:Name="RackTools" Visibility="Collapsed" Orientation="Horizontal" DockPanel.Dock="Right">
+                <Button x:Name="RackPlay" FontFamily="{StaticResource Icons}" Content="&#xE768;" Background="{StaticResource Amber}" Foreground="#332314" Click="PlayRack" ToolTip="播放 / 暂停加工区"/>
+                <Button x:Name="RackStop" Style="{StaticResource Icon}" Content="&#xE71A;" Click="Stop" ToolTip="停止加工区试听"/>
+                <ToggleButton x:Name="RackLoop" Content="循环" Click="LoopChanged" ToolTip="加工循环 · 有选区时只循环选区"/>
+                <ToggleButton x:Name="Reverse" Content="反转" ToolTip="R  ·  反转整个加工样本的时间方向，保留左右声道" Click="ReverseChange">
+                    <ToggleButton.Style>
+                        <Style TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
+                            <Style.Triggers>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter Property="Background" Value="{StaticResource Amber}"/>
+                                    <Setter Property="Foreground" Value="#332314"/>
+                                    <Setter Property="FontWeight" Value="Bold"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ToggleButton.Style>
+                </ToggleButton>
+                <ToggleButton x:Name="Norm" Content="归一化" Click="FxChange"/>
+                <Button x:Name="Trim" Content="裁剪" Click="Crop" ToolTip="保留加工波形框选部分"/>
+                <Button Content="重置" Click="ResetRack"/>
+                <Button Style="{StaticResource Icon}" Content="&#xE711;" Click="ClearRack" ToolTip="卸下模块"/>
+            </StackPanel>
+            <TextBlock x:Name="RackTitle" Margin="12,0" Foreground="#C0CAD6" FontSize="13"/>
+        </DockPanel>
+        <Grid Margin="11,0,11,10">
+            <Grid x:Name="DropZone" Background="#181B22" MouseLeftButtonUp="SendClick" Cursor="Hand">
+                <Rectangle RadiusX="8" RadiusY="8" Stroke="#515562" StrokeDashArray="5 4" StrokeThickness="1.2"/>
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Path Stroke="{StaticResource Amber}" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" Data="M0,17 L0,21 M7,11 L7,27 M14,3 L14,35 M21,14 L21,24 M28,7 L28,31 M35,14 L35,24 M47,19 L63,19 M55,11 L55,27"/>
+                    <TextBlock Text="拖入音效或选区" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,14,0,5"/>
+                    <TextBlock Text="单击载入当前样本   ·   音高 / 时长 / 滤波 / 共振峰 / 压缩 / 失真" Foreground="{StaticResource Dim}" FontSize="13"/>
+                </StackPanel>
+            </Grid>
+            <DockPanel x:Name="RackBody" Visibility="Collapsed">
+                <Button x:Name="DragRack" DockPanel.Dock="Right" Width="77" Height="Auto" Padding="0" Margin="9,0,0,0" Background="#483628" Foreground="{StaticResource Amber}" BorderBrush="#805A36" PreviewMouseMove="HandleMove" PreviewMouseLeftButtonDown="HandleDown" Click="SaveClick" ToolTip="按住拖入 DAW，单击另存为 WAV">
+                <StackPanel><TextBlock Text="&#xEDE1;" FontFamily="{StaticResource Icons}" FontSize="22" HorizontalAlignment="Center"/><TextBlock Text="拖出" Margin="0,10,0,3" HorizontalAlignment="Center" FontWeight="SemiBold"/><TextBlock Text="WAV" FontFamily="Consolas" HorizontalAlignment="Center"/></StackPanel>
+                </Button>
+                <Grid x:Name="EqPanel" Visibility="Collapsed" DockPanel.Dock="Bottom" Height="164" Margin="0,6,0,0" Background="#222933">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="129"/><ColumnDefinition/><ColumnDefinition Width="129"/></Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center" Margin="8,0">
+                        <ToggleButton x:Name="LowOn" Content="低切  HP" Click="EqChange" ToolTip="衰减低于截止点的频率"/>
+                        <local:DragValue Height="38" x:Name="LowHz"/>
+                        <Button x:Name="LowSlope" Click="SlopeMenu" ToolTip="低切斜率，单位为 dB / 倍频程"/>
+                    </StackPanel>
+                    <local:EqGraph x:Name="Curve" Grid.Column="1" Margin="0,6" Cursor="SizeWE" ToolTip="拖动青色低切点或橙色高切点 · 纵轴 dB，横轴 Hz"/>
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="8,0">
+                        <ToggleButton x:Name="HighOn" Content="高切  LP" Click="EqChange" ToolTip="衰减高于截止点的频率"/>
+                        <local:DragValue Height="38" x:Name="HighHz"/>
+                        <Button x:Name="HighSlope" Click="SlopeMenu" ToolTip="高切斜率，单位为 dB / 倍频程"/>
+                    </StackPanel>
+                </Grid>
+                <Grid DockPanel.Dock="Bottom" x:Name="KnobStrip" Height="104" Margin="0,4,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
+                    <UniformGrid x:Name="TimeDials" Columns="2" Background="#242831" Margin="0,0,4,0"/>
+                    <UniformGrid x:Name="FilterDials" Grid.Column="1" Columns="3" Background="#222933" Margin="0,0,4,0">
+                        <DockPanel Margin="6,7,3,8" MouseLeftButtonUp="ShowEq" Cursor="Hand" ToolTip="打开双切 EQ">
+                            <TextBlock DockPanel.Dock="Top" Text="EQ" FontWeight="SemiBold" Foreground="{StaticResource Mint}" HorizontalAlignment="Center" Margin="0,0,0,5"/>
+                            <local:EqGraph x:Name="MiniCurve" Mini="True"/>
+                        </DockPanel>
+                    </UniformGrid>
+                    <UniformGrid x:Name="MixDials" Grid.Column="2" Columns="3" Background="#262832"/>
+                </Grid>
+                <DockPanel DockPanel.Dock="Bottom" Height="38">
+                    <Button x:Name="FilterMode" Content="双切 EQ" Foreground="{StaticResource Mint}" Height="30" Click="ShowEq"/>
+                    <Button x:Name="OutputHz" Content="原采样率  ▾" Height="30" Click="RateClick"/>
+                    <ToggleButton x:Name="Bypass" Content="旁通" Height="30" Click="FxChange"/>
+                    <StackPanel Orientation="Horizontal" Margin="12,0,0,0" ToolTip="加工区监听音量，不写入文件">
+            <TextBlock FontFamily="{StaticResource Icons}" Text="&#xE767;" Foreground="{StaticResource Dim}"/>
+            <Slider x:Name="RackVolume" Width="70" Margin="6,0" VerticalAlignment="Center" Minimum="-60" Maximum="0" Value="-12" ToolTip="加工区监听音量，不写入文件" ValueChanged="VolumeChanged">
+                <Slider.Template><ControlTemplate TargetType="Slider">
+                <Track x:Name="PART_Track" Height="16">
+                    <Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge"><RepeatButton.Template><ControlTemplate><Border Background="{StaticResource Amber}" CornerRadius="2" Height="3"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
+                    <Track.Thumb><Thumb Width="10"><Thumb.Template><ControlTemplate><Ellipse Fill="#D7E5E6" Width="10" Height="10"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+                    <Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge"><RepeatButton.Template><ControlTemplate><Border Background="#434C5A" CornerRadius="2" Height="3"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
+                </Track></ControlTemplate></Slider.Template>
+            </Slider>
+            <TextBlock x:Name="RackDbLabel" FontFamily="Consolas" FontSize="13" Width="54" Foreground="{StaticResource Dim}"/>
+                    </StackPanel>
+                    <TextBlock x:Name="OutputInfo" HorizontalAlignment="Right" Foreground="{StaticResource Amber}" Margin="4,0" FontFamily="Consolas" FontSize="12"/>
+                </DockPanel>
+                <local:WaveView x:Name="Output" Factory="True" Margin="0,0,0,4" ToolTip="框选后裁剪或拖出 · 滚轮缩放 · 右键全选"/>
+            </DockPanel>
+        </Grid>
+    </DockPanel>
+</Grid>
+</Grid>
+<DockPanel Grid.Row="4" Margin="13,0">
+    <TextBlock Text="●" Foreground="{StaticResource Mint}" FontSize="10" Margin="0,0,7,0"/>
+    <TextBlock x:Name="Shortcuts" DockPanel.Dock="Right" Foreground="#8691A4" FontSize="12" Text="R  反转     ·     P / N  自动分段     ·     Space  播放 / 暂停     ·     Esc  停止     ·     F1  帮助      |      v0.1.0"/>
+    <TextBlock x:Name="Status" Foreground="#AAB6C5" FontSize="12" Margin="0,0,15,0"/>
+</DockPanel>
+</Grid>
+</Window>

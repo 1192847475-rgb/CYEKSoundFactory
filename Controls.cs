@@ -1,0 +1,227 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace CYEKSoundFactory;
+
+static class Paint
+{
+    public static SolidColorBrush Color(string hex)
+    {
+        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        brush.Freeze(); return brush;
+    }
+    public static readonly Brush Mint = Color("#5CE1C0"), Amber = Color("#FFB365"), Dim = Color("#98A6B9"),
+        Line = Color("#313944"), Bg = Color("#11141A"), White = Color("#E5EAF2");
+    public static void Text(DrawingContext dc, Visual owner, string text, double x, double y, Brush brush, double size = 11, bool centered = false)
+    {
+        var t = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+            new Typeface("Consolas, Microsoft YaHei UI"), size, brush, VisualTreeHelper.GetDpi(owner).PixelsPerDip);
+        dc.DrawText(t, new Point(x - (centered ? t.Width / 2 : 0), y));
+    }
+}
+
+public class WaveView : FrameworkElement
+{
+    public bool Factory { get; set; }
+    public Clip? Audio { get; private set; }
+    public double A { get; private set; }
+    public double B { get; private set; } = 1;
+    public bool Selected => A > 0 || B < 1;
+    public event Action? Changed, Released, DragOut;
+    public event Action<double>? Seek;
+    double head = -1, start, span = 1, anchor, downX;
+    bool export, selecting;
+    DrawingGroup? cached;
+    Size cachedSize;
+    public void Set(Clip? clip, bool reset = true)
+    {
+        Audio = clip; cached = null;
+        if (reset) Reset();
+        InvalidateVisual();
+    }
+    public void Reset()
+    {
+        A = start = 0; B = span = 1; cached = null; InvalidateVisual(); Changed?.Invoke();
+    }
+    public void SelectRegion(double a, double b)
+    {
+        if (a < 0 || b > 1 || b <= a) throw new ArgumentOutOfRangeException(nameof(a));
+        A = a; B = b;
+        if (a < start || b > start + span) { start = 0; span = 1; cached = null; }
+        InvalidateVisual(); Changed?.Invoke();
+    }
+    public void CursorAt(double p) { if (head != p) { head = p; InvalidateVisual(); } }
+    double X(double f) => (f - start) * ActualWidth / span;
+    double Fraction(double x) => Math.Clamp(start + x / ActualWidth * span, 0, 1);
+    protected override void OnRender(DrawingContext dc)
+    {
+        var w = ActualWidth; var h = ActualHeight;
+        if (w < 2 || h < 20) return;
+        dc.PushClip(new RectangleGeometry(new Rect(RenderSize)));
+        dc.DrawRectangle(Paint.Bg, null, new Rect(RenderSize));
+        var accent = Factory ? Paint.Amber : Paint.Mint;
+        if (Audio is { } clip)
+        {
+            if (cached == null || cachedSize != RenderSize)
+            {
+                cachedSize = RenderSize;
+                cached = new();
+                using (var g = cached.Open())
+                {
+                    double height = (h - 16) / clip.Channels;
+                    int div = Math.Max(2, (int)(w / 82));
+                    var line = new Pen(Paint.Line, .7);
+                    for (int i = 0; i <= div; i++)
+                    {
+                        double x = w * i / div;
+                        g.DrawLine(line, new(x, 0), new(x, h - 15));
+                        if (i < div) Paint.Text(g, this, ((start + span * i / div) * clip.Seconds).ToString("0.000") + "s", x + 4, h - 15, Paint.Dim, 10);
+                    }
+                    var pen = new Pen(accent, 1.1);
+                    for (int c = 0; c < clip.Channels; c++)
+                    {
+                        double cy = (c + .5) * height;
+                        g.DrawLine(line, new(0, cy), new(w, cy));
+                        for (int x = 0; x < w; x++)
+                        {
+                            int lo = (int)(Fraction(x) * clip.Frames), hi = Math.Min(clip.Frames, Math.Max(lo + 1, (int)(Fraction(x + 1) * clip.Frames)));
+                            float min = 0, max = 0;
+                            for (int j = lo; j < hi; j++)
+                            {
+                                float v = clip.Data[j * clip.Channels + c];
+                                min = Math.Min(min, v); max = Math.Max(max, v);
+                            }
+                            g.DrawLine(pen, new(x, cy - Math.Min(1, max) * height * .48 - .35), new(x, cy - Math.Max(-1, min) * height * .48 + .35));
+                        }
+                    }
+                }
+                cached.Freeze();
+            }
+            dc.DrawDrawing(cached);
+            if (Selected)
+            {
+                double a = X(A), b = X(B);
+                dc.DrawRectangle(Paint.Color("#990B0D12"), null, new(0, 0, Math.Max(0, a), h - 16));
+                dc.DrawRectangle(Paint.Color("#990B0D12"), null, new(b, 0, Math.Max(0, w - b), h - 16));
+                dc.DrawRectangle(Paint.Color(Factory ? "#24FFB365" : "#245CE1C0"), new Pen(accent, 1), new(a, 0, b - a, h - 16));
+                foreach (double p in new[] { a, b }) dc.DrawRectangle(accent, null, new(p - 2, 0, 4, 10));
+            }
+            if (head >= 0) dc.DrawLine(new Pen(Paint.White, 1.4), new(X(head), 0), new(X(head), h - 16));
+        }
+        else Paint.Text(dc, this, "选择一个音效以预览", w / 2, h / 2 - 9, Paint.Dim, 13, true);
+        dc.Pop();
+    }
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        if (Audio == null) return;
+        double x = e.GetPosition(this).X;
+        double before = Fraction(x);
+        span = Math.Clamp(span * (e.Delta > 0 ? .7 : 1 / .7), .001, 1);
+        start = Math.Clamp(before - span * x / ActualWidth, 0, 1 - span);
+        cached = null; InvalidateVisual(); e.Handled = true;
+    }
+    protected override void OnMouseRightButtonDown(MouseButtonEventArgs e) { Reset(); Released?.Invoke(); }
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        if (Audio == null) return;
+        downX = e.GetPosition(this).X; anchor = Fraction(downX);
+        bool inside = Selected && anchor > A && anchor < B;
+        export = inside && Keyboard.Modifiers == ModifierKeys.None && Math.Min(Math.Abs(downX - X(A)), Math.Abs(downX - X(B))) > 5;
+        selecting = false;
+        if (Selected && Math.Abs(downX - X(A)) <= 5) anchor = B;
+        else if (Selected && Math.Abs(downX - X(B)) <= 5) anchor = A;
+        CaptureMouse();
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        double x = e.GetPosition(this).X, t = Fraction(x);
+        Cursor = Selected && t > A && t < B ? Cursors.Hand : Cursors.Cross;
+        if (!IsMouseCaptured || (!selecting && Math.Abs(x - downX) < 3)) return;
+        if (export) { ReleaseMouseCapture(); DragOut?.Invoke(); return; }
+        selecting = true;
+        if (t == anchor) return;
+        SelectRegion(Math.Min(t, anchor), Math.Max(t, anchor));
+    }
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        if (!IsMouseCaptured) return;
+        ReleaseMouseCapture();
+        if (selecting) Released?.Invoke();
+        else Seek?.Invoke(Fraction(downX));
+    }
+}
+
+public class Dial : FrameworkElement
+{
+    public string Label { get; set; } = "";
+    public double Min { get; set; }
+    public double Max { get; set; } = 1;
+    public double Default { get; set; }
+    public double Step { get; set; } = .01;
+    public bool Log { get; set; }
+    public string Tint { get; set; } = "#FFB365";
+    public Func<double, string> Format { get; set; } = x => x.ToString("0.00");
+    public double Value { get; private set; }
+    public event Action? Changed;
+    double down, initial;
+    public void SetValueDirect(double value) { Value = value; InvalidateVisual(); }
+    public void Reset() { Value = Default; InvalidateVisual(); }
+    double Fraction(double v) => Log ? Math.Log(v / Min) / Math.Log(Max / Min) : (v - Min) / (Max - Min);
+    void Adjust(double fraction)
+    {
+        fraction = Math.Clamp(fraction, 0, 1);
+        double value = Log ? Min * Math.Pow(Max / Min, fraction) : Min + (Max - Min) * fraction;
+        Value = Math.Clamp(Math.Round(value / Step) * Step, Min, Max);
+        InvalidateVisual(); Changed?.Invoke();
+    }
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        if (e.ClickCount == 2) { Reset(); Changed?.Invoke(); return; }
+        down = e.GetPosition(this).Y; initial = Fraction(Value); CaptureMouse();
+    }
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) => ReleaseMouseCapture();
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if (IsMouseCaptured) Adjust(initial + (down - e.GetPosition(this).Y) / (Keyboard.Modifiers == ModifierKeys.Shift ? 850 : 145));
+    }
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        Adjust(Fraction(Value) + Math.Sign(e.Delta) * (Keyboard.Modifiers == ModifierKeys.Shift ? .002 : .025)); e.Handled = true;
+    }
+    protected override void OnRender(DrawingContext dc)
+    {
+        dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
+        var ink = Paint.Color(Tint);
+        double cx = ActualWidth * .5, cy = ActualHeight * .5, r = Math.Min(26, Math.Min(cx - 7, cy - 22));
+        if (r < 3) return;
+        Point At(double t, double radius) => new(cx + Math.Sin((t - .5) * 4.72) * radius, cy - Math.Cos((t - .5) * 4.72) * radius);
+        void Arc(double a, double b, Brush brush)
+        {
+            if (b - a < .001) return;
+            var path = new StreamGeometry();
+            using (var pen = path.Open())
+            {
+                pen.BeginFigure(At(a, r), false, false);
+                pen.ArcTo(At(b, r), new Size(r, r), 0, b - a > Math.PI / 4.72, SweepDirection.Clockwise, true, false);
+            }
+            dc.DrawGeometry(null, new Pen(brush, 2.6) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, path);
+        }
+        var f = Fraction(Value); var zero = Min < 0 ? Fraction(0) : 0;
+        Arc(0, 1, Paint.Color("#414958")); Arc(Math.Min(zero, f), Math.Max(zero, f), ink);
+        dc.DrawEllipse(Paint.Color("#2C323D"), new Pen(Paint.Bg, 1), new(cx, cy), r - 3, r - 3);
+        dc.DrawLine(new Pen(ink, 2), At(f, r * .43), At(f, r - 4));
+        Paint.Text(dc, this, Label, cx, cy - r - 21, Paint.White, 13, true);
+        Paint.Text(dc, this, Format(Value), cx, cy + r, ink, 13, true);
+    }
+}
+
+public class DragValue : Dial
+{
+    protected override void OnRender(DrawingContext dc)
+    {
+        dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
+        Paint.Text(dc, this, Label + " " + Format(Value), ActualWidth / 2, ActualHeight / 2 - 8, Paint.White, 13, true);
+    }
+}

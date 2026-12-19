@@ -1,0 +1,229 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using CYEKSoundFactory;
+
+class Checks
+{
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern uint DragQueryFile(IntPtr drop, uint index, StringBuilder path, uint size);
+    [DllImport("ole32.dll")] static extern void ReleaseStgMedium(ref STGMEDIUM medium);
+    static string ShellPath(DataObject data)
+    {
+        var fmt = new FORMATETC { cfFormat = 15, dwAspect = DVASPECT.DVASPECT_CONTENT, lindex = -1, tymed = TYMED.TYMED_HGLOBAL };
+        ((System.Runtime.InteropServices.ComTypes.IDataObject)data).GetData(ref fmt, out var storage);
+        try
+        {
+            var name = new StringBuilder(1024);
+            if (DragQueryFile(storage.unionmember, 0, name, 1024) == 0) throw new Exception("Invalid Windows file drop");
+            return name.ToString();
+        }
+        finally { ReleaseStgMedium(ref storage); }
+    }
+    static void Check(bool ok, string text)
+    {
+        if (!ok) throw new Exception(text);
+        Console.WriteLine("PASS " + text);
+    }
+    static double Hz(Clip c)
+    {
+        int n = 0;
+        for (int i = c.Frames / 8; i < c.Frames * 7 / 8; i++)
+            if (c.Data[i * c.Channels] < 0 && c.Data[(i + 1) * c.Channels] >= 0) n++;
+        return n / (c.Seconds * .75);
+    }
+    [STAThread]
+    static int Main(string[] args)
+    {
+        string home = Directory.CreateTempSubdirectory("CYEK-Test-").FullName;
+        AppContext.SetData("TestHome", home);
+        try
+        {
+            var input = new Clip("Tone", Enumerable.Range(0, 48000).Select(i => (float)(.6 * Math.Sin(i * 2 * Math.PI * 440 / 48000))).ToArray(), 48000, 1);
+            var stereo = new Clip("Stereo", [.1f, .2f, .3f, .4f, .5f, .6f], 96000, 2);
+            var rev = Engine.Render(stereo, new(Reverse: true));
+            Check(rev.Data.SequenceEqual(new[] { .5f, .6f, .3f, .4f, .1f, .2f }), "stereo reverse");
+            Check(stereo.Slice(0, 2d / 3).Data.Length == 4 && stereo.Data[0] == .1f, "non destructive crop");
+            foreach (var (pitch, time, hz) in new[] { (12, 1d, 880), (-12, 1d, 220), (0, 1.5, 440), (5, .75, 587) })
+            {
+                var x = Engine.Render(input, new(Pitch: pitch, Time: time));
+                Check(Math.Abs(x.Seconds - time) < .001 && Math.Abs(Hz(x) - hz) < 8, $"pitch {pitch} st, {Hz(x):0.0} Hz, {x.Seconds}s");
+            }
+            foreach (int rate in new[] { 22050, 44100, 96000, 192000 })
+            {
+                var x = Engine.Render(input, new(OutputRate: rate));
+                Check(x.Frames == rate && Math.Abs(Hz(x) - 440) < 3, $"resample {rate} Hz -> {Hz(x)}");
+            }
+            foreach (var s in new Settings[] { new(Gain: -6), new(Eq: Equalizer.Flat with { High = new(true, 120, 12) }), new(Vowel: 2), new(Drive: .6), new(Comp: .8), new(Normalize: true) })
+            {
+                var x = Engine.Render(input, s);
+                Check(!x.Data.SequenceEqual(input.Data) && x.Data.All(float.IsFinite), "DSP " + s);
+            }
+            var path = Path.Combine(home, "测试样本.wav");
+            SoundFile.Write(path, input.Slice(.1, .90002));
+            using (var sf = new SoundFile(path)) Check(sf.Header.Bits == 24 && sf.Header.Frames == 38401 && sf.Header.Rate == 48000, "24-bit WAV header");
+            Check(Math.Abs(SoundFile.Read(path).Data[40] - input.Data[4840]) < .000001, "sample roundtrip");
+            foreach (int length in new[] { 960, 2400, 4800, 9600 })
+            {
+                var shortClip = input with { Data = input.Data[..length] };
+                var x = Engine.Render(shortClip, new(Pitch: -4, Time: 1.2));
+                Check(x.Data.Any(s => Math.Abs(s) > .01), $"stretch {length / 48}ms");
+            }
+            foreach (int slope in new[] { 6, 12, 24, 36, 48 })
+            {
+                var eq = new Equalizer(new(true, 250, slope), new(true, 4000, slope), .71);
+                foreach (int hz in new[] { 125, 1000, 8000 })
+                {
+                    var tone = input with { Data = Enumerable.Range(0, 48000).Select(i => (float)(.5 * Math.Sin(2 * Math.PI * i * hz / 48000))).ToArray() };
+                    var processed = Engine.Render(tone, new(Eq: eq));
+                    double db = 10 * Math.Log10(processed.Data.Skip(24000).Average(v => v * (double)v) / .125);
+                    double graph = Equalizer.Response(eq.Design(48000), 48000, hz);
+                    Check(Math.Abs(db - graph) < .02 && (hz == 1000 ? db > -1 : db < -slope + .3), $"EQ {slope} dB/oct @ {hz} Hz = {db:0.00} dB, curve {graph:0.00}");
+                }
+            }
+            var hits = new Clip("TwoHits", [.. input.Data[..4000], .. new float[9000], .. input.Data[..4000]], 48000, 1);
+            Check(hits.Regions().Count == 2, "two one-shots");
+            using (var device = new CYEKSoundFactory.Monitor())
+            {
+                device[false].Volume = 0;
+                device.Start(input, false, true, 0, 1);
+                Thread.Sleep(175);
+                Check(device.Position(false) > 0, "Windows silent playback");
+                device.Stop(false);
+            }
+            using (var bus = new CYEKSoundFactory.Monitor(offline: true))
+            {
+                var dry = new Clip("Preview", [.1f, .2f, .3f, .4f], 48000, 1);
+                var fx = new Clip("Rack", [-.1f, -.2f, -.3f, -.4f], 48000, 1);
+                float[] read = new float[10];
+                bus[false].Volume = 1;
+                bus[true].Volume = .5f;
+                bus.Start(dry, false, true, .25, .75);
+                bus.Read(read, 0, 10);
+                Check(read.SequenceEqual(new[] { .2f, .2f, .3f, .3f, .2f, .2f, .3f, .3f, .2f, .2f }), "preview loops inside selection");
+                var held = bus.Position(false);
+                bus.Start(fx, true, true, 0, 1);
+                bus.Read(read, 0, 10);
+                Check(read.SequenceEqual(new[] { -.05f, -.05f, -.1f, -.1f, -.15f, -.15f, -.2f, -.2f, -.05f, -.05f }), "rack loop and independent gain, no preview leak");
+                Check(!bus.IsPlaying(false) && bus.Position(false) == held, "exclusive playback freezes preview cursor");
+                bus[false].Loop = false;
+                bus.Stop(false);
+                Check(bus.IsPlaying(true) && bus[true].Loop, "preview stop and loop do not affect rack");
+                bus.Start(dry, false, false, 0, 1);
+                bus.Stop(true);
+                bus.Read(read, 0, 10);
+                Check(!bus.IsPlaying(false) && read[6] == .4f && read[8] == 0, "rack stop does not cut preview, no loop tail");
+                bus.Start(fx, true, true, .5, 1);
+                bus.Read(read, 0, 10);
+                Check(read[0] == -.15f && read[4] == -.15f && read[8] == -.15f, "rack loops selected frames");
+            }
+            foreach (bool rack in new[] { false, true })
+            {
+                using var bus = new CYEKSoundFactory.Monitor(offline: true);
+                var clip = new Clip("Sentinels", [-1f, .25f, .5f, 1f], 48000, 1);
+                bus[rack].Volume = 1;
+                var read = new float[12];
+                bus.Start(clip, rack, false, .25, .75, .95);
+                bus.Read(read, 0, 12);
+                Check(read.SequenceEqual(new[] { .25f, .25f, .5f, .5f, 0, 0, 0, 0, 0, 0, 0, 0 }), $"rack={rack} outside click and bounded one-shot");
+                bus.Start(clip, rack, true, 0, 1);
+                bus.SelectionChanged(rack, .25, .75);
+                bus.Read(read, 0, 12);
+                Check(read.SequenceEqual(new[] { .25f, .25f, .5f, .5f, .25f, .25f, .5f, .5f, .25f, .25f, .5f, .5f }), $"rack={rack} selection change and loop boundary");
+                bus[rack].Loop = false;
+                bus.Read(read, 0, 12);
+                Check(read.All(x => x == 0), $"rack={rack} disabling loop at boundary stops");
+            }
+            if (args.Length > 0) RunWindow(home);
+            return 0;
+        }
+        catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+        finally { Console.WriteLine("Test directory " + home); }
+    }
+    static void RunWindow(string home)
+    {
+        var app = new App();
+        app.InitializeComponent();
+
+        var w = new MainWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = -5000, Top = 0, ShowInTaskbar = false, ShowActivated = false, Width = 1707, Height = 1018 };
+        T Find<T>(string id) where T : FrameworkElement => (T)w.FindName(id);
+        void Click(string id) => Find<Button>(id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        void Shot(string name)
+        {
+            w.UpdateLayout();
+            var image = new RenderTargetBitmap((int)w.ActualWidth, (int)w.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            image.Render(w);
+            var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(image));
+            using var output = File.Create(name + ".png"); enc.Save(output);
+        }
+        Exception? error = null;
+        w.ContentRendered += async (_, _) =>
+        {
+            try
+            {
+                var view = Find<WaveView>("Preview");
+                var files = Find<DataGrid>("Files");
+                for (int i = 0; i < 100 && view.Audio == null; i++) await Task.Delay(100);
+                Console.WriteLine(Find<TextBlock>("Status").Text);
+                Check(files.Items.Count > 0 && view.Audio != null, $"library {files.Items.Count} files");
+                await Task.Delay(400);
+                Shot("Preview");
+                view.SelectRegion(.10, .65);
+                Click("Send"); await Task.Delay(250);
+                var rack = Find<WaveView>("Output");
+                var cut = view.Audio!.Slice(.1, .65);
+                Check(rack.Audio != null && rack.Audio.Data.SequenceEqual(cut.Data), "send selection to rack");
+                var pitch = Engine.Render(cut, new(Pitch: 3, Time: 1.1));
+                Check(pitch.Data.All(float.IsFinite) && pitch.Data.Any(x => Math.Abs(x) > .001), "pitch actual sample");
+                var dry = ShellPath(MainWindow.ExportForDrag(cut, false));
+                Check(SoundFile.Read(dry).Frames == cut.Frames, "CF_HDROP dry selection");
+                var reverse = Find<System.Windows.Controls.Primitives.ToggleButton>("Reverse");
+                reverse.IsChecked = true; reverse.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(400);
+                Check(rack.Audio!.Data[0] == cut.Data[^cut.Channels], "reverse UI");
+                var wet = SoundFile.Read(ShellPath(MainWindow.ExportForDrag(rack.Audio, true)));
+                Check(wet.Frames == cut.Frames && Math.Abs(wet.Data[100] - rack.Audio.Data[100]) < .000001, "CF_HDROP wet WAV");
+                Shot("Factory");
+                Click("FilterMode");
+                void EnableCut(string name, bool on)
+                {
+                    var toggle = Find<System.Windows.Controls.Primitives.ToggleButton>(name);
+                    toggle.IsChecked = on; toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                EnableCut("LowOn", true); EnableCut("HighOn", true);
+                await Task.Delay(400);
+                Check(rack.Audio != null && !rack.Audio.Data.SequenceEqual(cut.Data) && Find<EqGraph>("Curve").IsVisible, "dual EQ panel");
+                Shot("EQ");
+                w.Width = 853; w.Height = 1018; await Task.Delay(350); Shot("HalfEQ");
+                EnableCut("LowOn", false); EnableCut("HighOn", false); Click("FilterMode"); await Task.Delay(400);
+                w.Width = 853; w.Height = 1018; await Task.Delay(240);
+                Shot("Half");
+                Check(Find<Dial>("PreviewPitch").Value == 0 && Find<Dial>("PreviewSpeed").Value == 1 && Find<Dial>("PreviewSpeed").ActualHeight >= 80, "preview dials displayed and initialized");
+                Check(view.ActualWidth > 600 && rack.ActualWidth > 670 && view.ActualHeight > 55 && rack.ActualHeight > 60, "half screen waveform layout");
+                Click("BrowseToggle"); await Task.Delay(150); Shot("Folders");
+                rack.SelectRegion(.10, .60);
+                reverse.IsChecked = false; reverse.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(250);
+                Check(rack.Audio!.Data.SequenceEqual(cut.Data) && rack.A == .4 && rack.B == .9, "reverse off and mirror selection");
+                Click("Trim"); await Task.Delay(250);
+                Check(Math.Abs(rack.Audio!.Frames - cut.Frames * .5) < 2, "rack crop");
+                w.Width = 740; w.Height = 790; await Task.Delay(300); Shot("Small");
+                var selected = (Entry)files.SelectedItem;
+                var method = typeof(MainWindow).GetMethod("Rate", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+                method.Invoke(w, new object[] { selected, 4 });
+                Check(Library.Load<Library>("library.json").Ratings[selected.Path] == 4, "rating persisted");
+                Find<TextBox>("Search").Text = "__not_a_sound_file__";
+                Check(files.Items.Count == 0 && rack.Audio != null, "search, rack independence");
+            }
+            catch (Exception e) { error = e; }
+            finally { w.Close(); }
+        };
+        app.Run(w);
+        if (error != null) throw error;
+    }
+}

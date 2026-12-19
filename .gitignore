@@ -1,0 +1,10 @@
+bin/
+obj/
+native/
+dist/
+.vs/
+*.user
+*.log
+*.local
+*.png
+*.wav

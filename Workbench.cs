@@ -1,0 +1,306 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using Microsoft.Win32;
+
+namespace CYEKSoundFactory;
+public partial class MainWindow
+{
+    Clip? source, audition, input, result;
+    CancellationTokenSource previewJob = new(), rackJob = new();
+    readonly List<Dial> knobs = [];
+    int outputRate, dropId;
+    bool rackActive;
+    Point? handlePoint;
+    Clip? dragged;
+
+    void InitRack()
+    {
+        void PreviewControl(Dial d, string name, double min, double max, double value, Func<double, string> fmt)
+        {
+            d.Label = name; d.Min = min; d.Max = max; d.Default = value; d.Format = fmt; d.Reset();
+            d.ToolTip = "上下拖动或滚轮调节 · 双击复位"; d.Cursor = Cursors.SizeNS;
+            d.Changed += async () => { rackActive = false; await RenderPreview(false); };
+        }
+        PreviewControl(PreviewPitch, "音高", -12, 12, 0, x => $"{x:0.##} st");
+        PreviewControl(PreviewSpeed, "速率", .25, 3, 1, x => $"{x:0.00}×");
+        void Add(Panel panel, string label, double min, double max, double def, double step, Func<double, string> fmt, bool log = false)
+        {
+            var dial = new Dial
+            {
+                Label = label,
+                Min = min,
+                Max = max,
+                Step = step,
+                Default = def,
+                Format = fmt,
+                Log = log,
+                Cursor = Cursors.SizeNS,
+                Tint = panel == FilterDials ? "#71D6DD" : panel == TimeDials ? "#FFB365" : "#B5A2FF",
+                ToolTip = label + "  ·  上下拖动或滚轮调节，Shift 微调，双击复位"
+            };
+            dial.Reset(); dial.Changed += () => FxChange(this, null!);
+            panel.Children.Add(dial); knobs.Add(dial);
+        }
+        Add(TimeDials, "音高", -24, 24, 0, .1, x => $"{x:0.#} st");
+        Add(TimeDials, "时长", .25, 4, 1, .01, x => $"{x:0.00}×", true);
+        InitEq();
+        Add(FilterDials, "共振", .25, 12, .71, .01, x => $"Q {x:0.00}", true);
+        Add(FilterDials, "共振峰", 0, 5, 0, .05, x => x == 0 ? "OFF" : $"{" AEIOU"[Math.Clamp((int)Math.Round(x), 1, 5)]} {x:0.0}");
+        Add(MixDials, "压缩", 0, 1, 0, .01, x => $"{x:0%}");
+        Add(MixDials, "失真", 0, 1, 0, .01, x => $"{x:0%}");
+        Add(MixDials, "增益", -36, 18, 0, .1, x => $"{x:0.#} dB");
+        Preview.Changed += () =>
+        {
+            if (source is { } c) Range.Text = $"{c.Seconds * Preview.A:0.000} – {c.Seconds * Preview.B:0.000}  /  {c.Seconds * (Preview.B - Preview.A):0.000}s";
+            rackActive = false; monitor.SelectionChanged(false, Preview.A, Preview.B);
+        };
+        Output.Changed += () => { rackActive = true; monitor.SelectionChanged(true, Output.A, Output.B); ShowOutputRange(); Trim.IsEnabled = Output.Selected && result != null; };
+        foreach (var wave in new[] { Preview, Output })
+        {
+            wave.DragOut += () => Drag(wave.Factory);
+            wave.Seek += x => Play(wave.Factory, x);
+            wave.Released += () => { if (monitor.IsPlaying(wave.Factory)) Play(wave.Factory); };
+        }
+        Send.IsEnabled = DragClip.IsEnabled = false;
+    }
+
+    async Task RenderPreview(bool auto)
+    {
+        if (source == null) return;
+        previewJob.Cancel(); previewJob = new(); var token = previewJob.Token;
+        var clip = source;
+        var s = new Settings(PreviewPitch.Value, 1 / PreviewSpeed.Value);
+        audition = null;
+        Send.IsEnabled = DragClip.IsEnabled = false;
+        try
+        {
+            if (s != new Settings()) await Task.Delay(45, token);
+            var next = await Task.Run(() => Engine.Render(clip, s, token), token);
+            if (token.IsCancellationRequested) return;
+            audition = next;
+            Send.IsEnabled = DragClip.IsEnabled = true;
+            if (auto && !monitor.IsPlaying(true)) Play(false);
+            else if (monitor.IsPlaying(false)) Play(false, monitor.Position(false));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { Status.Text = ex.Message; }
+    }
+    void ShowOutputRange()
+    {
+        if (Output.Audio is not { } clip) return;
+        OutputInfo.Text = Output.Selected
+            ? $"{Output.A * clip.Seconds:0.000} – {Output.B * clip.Seconds:0.000} / {(Output.B - Output.A) * clip.Seconds:0.000}s"
+            : $"{clip.Seconds:0.000} s   /   {clip.Rate / 1000d:0.##} kHz   /   24 bit";
+    }
+    void LoopChanged(object sender, RoutedEventArgs e)
+    {
+        var rack = sender == RackLoop;
+        monitor[rack].Loop = (rack ? RackLoop : PreviewLoop).IsChecked == true;
+    }
+    void UpdateTransport()
+    {
+        PreviewPlay.Content = monitor.IsPlaying(false) ? "\uE769" : "\uE768";
+        RackPlay.Content = monitor.IsPlaying(true) ? "\uE769" : "\uE768";
+        Preview.CursorAt(monitor.Position(false) ?? -1);
+        Output.CursorAt(monitor.Position(true) ?? -1);
+    }
+    void Stop(object sender, RoutedEventArgs e)
+    {
+        if (sender == PreviewStop || sender == this) monitor.Stop(false);
+        if (sender == RackStop || sender == this) monitor.Stop(true);
+    }
+    void PlayPreview(object sender, RoutedEventArgs e) => Toggle(false);
+    void PlayRack(object sender, RoutedEventArgs e) => Toggle(true);
+    void Toggle(bool rack)
+    {
+        rackActive = rack;
+        if (monitor.IsPlaying(rack)) monitor.Pause(rack);
+        else Play(rack, monitor.Position(rack));
+    }
+    void Play(bool rack, double? seek = null)
+    {
+        var wave = rack ? Output : Preview;
+        var clip = rack ? result : audition;
+        if (clip == null) return;
+        if (seek is double f && (f < wave.A || f >= wave.B)) seek = wave.A;
+        rackActive = rack;
+        try { monitor.Start(clip, rack, (rack ? RackLoop : PreviewLoop).IsChecked == true, wave.A, wave.B, seek); }
+        catch (Exception ex) { Status.Text = "音频设备无法播放  " + ex.Message; }
+    }
+    Clip? Pick(bool rack)
+    {
+        var wave = rack ? Output : Preview;
+        return (rack ? result : audition)?.Slice(wave.A, wave.B);
+    }
+    void SendClick(object sender, RoutedEventArgs e)
+    {
+        if (Pick(false) is { } clip) LoadRack(clip);
+        else Status.Text = "请先选择音效，等待预览就绪。";
+    }
+    void LoadRack(Clip clip)
+    {
+        dropId++;
+        rackJob.Cancel();
+        monitor.Stop(true); input = clip; result = null;
+        DropZone.Visibility = Visibility.Collapsed;
+        RackTools.Visibility = RackBody.Visibility = Visibility.Visible;
+        RackTitle.Text = clip.Name; RackTitle.ToolTip = clip.Name;
+        Output.Set(null);
+        ResetRack(this, null!);
+    }
+    void ClearRack(object sender, RoutedEventArgs e)
+    {
+        dropId++; rackJob.Cancel();
+        monitor.Stop(true);
+        input = result = null; Output.Set(null);
+        if (EqPanel.IsVisible) ShowEq(this, e);
+        rackActive = false; RackTitle.Text = "";
+        DropZone.Visibility = Visibility.Visible;
+        RackTools.Visibility = RackBody.Visibility = Visibility.Collapsed;
+    }
+    void ResetRack(object sender, RoutedEventArgs e)
+    {
+        foreach (var d in knobs) d.Reset();
+        Reverse.IsChecked = Norm.IsChecked = Bypass.IsChecked = false;
+        ResetEq(); outputRate = 0; OutputHz.Content = "原采样率  ▾";
+        Output.Reset(); FxChange(this, e);
+    }
+    void ReverseChange(object sender, RoutedEventArgs e)
+    {
+        Bypass.IsChecked = false;
+        // Mirroring the range keeps a highlighted hit selected after reversal.
+        if (Output.Selected) Output.SelectRegion(1 - Output.B, 1 - Output.A);
+        FxChange(sender, e);
+    }
+    void RateClick(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = OutputHz };
+        foreach (var hz in new[] { 0, 22050, 44100, 48000, 88200, 96000, 192000 })
+        {
+            string text = hz == 0 ? "原采样率" : $"{hz / 1000d:0.##} kHz";
+            var m = new MenuItem { Header = text, IsChecked = hz == outputRate };
+            m.Click += (_, _) => { outputRate = hz; OutputHz.Content = text + "  ▾"; FxChange(sender, e); };
+            menu.Items.Add(m);
+        }
+        menu.IsOpen = true;
+    }
+    void Crop(object sender, RoutedEventArgs e)
+    {
+        if (Output.Selected && Pick(true) is { } cut) LoadRack(cut);
+    }
+    // Coalesce rapid mouse moves. Only one DSP worker runs, even on long samples.
+    bool rendering;
+    int revision;
+    void FxChange(object sender, RoutedEventArgs e)
+    {
+        if (input == null) return;
+        rackActive = true;
+        DrawEq();
+        revision++;
+        result = null; DragRack.IsEnabled = Trim.IsEnabled = false;
+        OutputInfo.Text = "处理中…";
+        if (!rendering) RenderLatest();
+    }
+    async void RenderLatest()
+    {
+        if (input == null) return;
+        rendering = true;
+        var clip = input;
+        int job = revision;
+        if (rackJob.IsCancellationRequested) rackJob = new();
+        var token = rackJob.Token;
+        var settings = Bypass.IsChecked == true ? new Settings() : new Settings(
+            knobs[0].Value, knobs[1].Value, knobs[6].Value, Reverse.IsChecked == true, Norm.IsChecked == true,
+            LowOn.IsChecked == true || HighOn.IsChecked == true ? CurrentEq() : null, knobs[3].Value, knobs[4].Value, knobs[5].Value, outputRate);
+        try
+        {
+            if (settings != new Settings()) await Task.Delay(14, token);
+            var next = await Task.Run(() => Engine.Render(clip, settings, token), token);
+            if (token.IsCancellationRequested) return;
+            if (job == revision) result = next;
+            Output.Set(next, false);
+            ShowOutputRange();
+            DragRack.IsEnabled = job == revision; Trim.IsEnabled = job == revision && Output.Selected;
+            if (monitor.IsPlaying(true))
+            {
+                monitor.Start(next, true, RackLoop.IsChecked == true, Output.A, Output.B, monitor.Position(true));
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { if (!token.IsCancellationRequested) { Status.Text = ex.Message; OutputInfo.Text = "处理失败"; } }
+        finally
+        {
+            rendering = false;
+            if (job != revision && input != null) RenderLatest();
+        }
+    }
+
+    void HandleDown(object sender, MouseButtonEventArgs e) => handlePoint = e.GetPosition((UIElement)sender);
+    void HandleMove(object sender, MouseEventArgs e)
+    {
+        if (handlePoint is not Point point || e.LeftButton != MouseButtonState.Pressed || (point - e.GetPosition((UIElement)sender)).Length < 5) return;
+        handlePoint = null;
+        if (sender is UIElement element) element.ReleaseMouseCapture();
+        Drag(sender == DragRack);
+    }
+    static string Filename(Clip clip, bool rack)
+    {
+        string name = clip.Name[..Math.Min(80, clip.Name.Length)];
+        return $"{name}_{(rack ? "FX" : "Clip")}_{DateTime.Now:yyyyMMdd_HHmmss_fff}.wav";
+    }
+    public static DataObject ExportForDrag(Clip clip, bool rack)
+    {
+        Directory.CreateDirectory(Library.Renders);
+        string path = Path.Combine(Library.Renders, Filename(clip, rack));
+        SoundFile.Write(path, clip);
+        return new DataObject(DataFormats.FileDrop, new[] { path });
+    }
+    void Drag(bool rack)
+    {
+        if (Pick(rack) is not { } clip) return;
+        try
+        {
+            var data = ExportForDrag(clip, rack);
+            dragged = clip;
+            Status.Text = ((string[])data.GetData(DataFormats.FileDrop))[0];
+            DragDrop.DoDragDrop(rack ? DragRack : DragClip, data, DragDropEffects.Copy);
+        }
+        catch (Exception ex) { Status.Text = ex.Message; }
+        finally { dragged = null; }
+    }
+    async void SaveClick(object sender, RoutedEventArgs e)
+    {
+        bool rack = sender == DragRack;
+        if (Pick(rack) is not { } clip) return;
+        var dialog = new SaveFileDialog { FileName = Filename(clip, rack), DefaultExt = ".wav", Filter = "PCM 24-bit WAV|*.wav", OverwritePrompt = false };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            await Task.Run(() => SoundFile.Write(dialog.FileName, clip));
+            Status.Text = "已保存  " + dialog.FileName;
+        }
+        catch (IOException) when (File.Exists(dialog.FileName)) { Status.Text = "文件已存在或未能完成写入，请换一个新文件名。"; }
+        catch (Exception ex) { Status.Text = ex.Message; }
+    }
+    void RackOver(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] paths && paths.Any(Library.Supported))
+        {
+            e.Effects = DragDropEffects.Copy; e.Handled = true;
+        }
+    }
+    async void RackDrop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] files || files.FirstOrDefault(Library.Supported) is not string path) return;
+        e.Handled = true;
+        if (dragged != null) { LoadRack(dragged); return; }
+        int seq = ++dropId;
+        try
+        {
+            var loaded = await Task.Run(() => SoundFile.Read(path));
+            if (seq == dropId) LoadRack(loaded);
+        }
+        catch (Exception ex) { Status.Text = ex.Message; }
+    }
+}
