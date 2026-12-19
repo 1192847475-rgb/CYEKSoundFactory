@@ -165,7 +165,9 @@ public class Dial : FrameworkElement
     public Func<double, string> Format { get; set; } = x => x.ToString("0.00");
     public double Value { get; private set; }
     public event Action? Changed;
-    double down, initial;
+    public bool IsPitch { get; set; }
+    Point down;
+    double initial;
     public void SetValueDirect(double value) { Value = value; InvalidateVisual(); }
     public void Reset() { Value = Default; InvalidateVisual(); }
     double Fraction(double v) => Log ? Math.Log(v / Min) / Math.Log(Max / Min) : (v - Min) / (Max - Min);
@@ -179,16 +181,23 @@ public class Dial : FrameworkElement
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         if (e.ClickCount == 2) { Reset(); Changed?.Invoke(); return; }
-        down = e.GetPosition(this).Y; initial = Fraction(Value); CaptureMouse();
+        down = e.GetPosition(this); initial = Fraction(Value); CaptureMouse();
     }
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) => ReleaseMouseCapture();
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (IsMouseCaptured) Adjust(initial + (down - e.GetPosition(this).Y) / (Keyboard.Modifiers == ModifierKeys.Shift ? 850 : 145));
+        if (!IsMouseCaptured) return;
+        var delta = e.GetPosition(this) - down;
+        bool fine = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+        double distance = IsPitch && Math.Abs(delta.X) > Math.Abs(delta.Y) ? delta.X : -delta.Y;
+        Adjust(initial + distance / (fine ? (IsPitch ? Max-Min : 850) : 145));
     }
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
-        Adjust(Fraction(Value) + Math.Sign(e.Delta) * (Keyboard.Modifiers == ModifierKeys.Shift ? .002 : .025)); e.Handled = true;
+        bool fine = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+        double amount = IsPitch ? (fine ? 1 : 100) / (Max - Min) : (fine ? .002 : .025);
+        Adjust(Fraction(Value) + Math.Sign(e.Delta) * amount);
+        e.Handled = true;
     }
     protected override void OnRender(DrawingContext dc)
     {

@@ -22,7 +22,9 @@ public partial class MainWindow
             d.ToolTip = "上下拖动或滚轮调节 · 双击复位"; d.Cursor = Cursors.SizeNS;
             d.Changed += async () => { rackActive = false; await RenderPreview(false); };
         }
-        PreviewControl(PreviewPitch, "音高", -12, 12, 0, x => $"{x:0.##} st");
+        const int octave = 1200;
+        static string Cents(double x) => $"{x:+0;-0;0} 音分";
+        PreviewControl(PreviewPitch, "音高", -octave, octave, 0, Cents);
         PreviewControl(PreviewSpeed, "速率", .25, 3, 1, x => $"{x:0.00}×");
         void Add(Panel panel, string label, double min, double max, double def, double step, Func<double, string> fmt, bool log = false)
         {
@@ -42,7 +44,13 @@ public partial class MainWindow
             dial.Reset(); dial.Changed += () => FxChange(this, null!);
             panel.Children.Add(dial); knobs.Add(dial);
         }
-        Add(TimeDials, "音高", -24, 24, 0, .1, x => $"{x:0.#} st");
+        Add(TimeDials, "音高", -octave, octave, 0, 1, Cents);
+        foreach (var pitch in new[] { PreviewPitch, knobs[0] })
+        {
+            pitch.IsPitch = true;
+            pitch.Step = 1;
+            pitch.ToolTip = "音高 ±1200 音分 · 左右或上下拖动 · 滚轮 100 音分 · Shift 微调 1 音分 · 双击回中";
+        }
         Add(TimeDials, "时长", .25, 4, 1, .01, x => $"{x:0.00}×", true);
         InitEq();
         Add(FilterDials, "共振", .25, 12, .71, .01, x => $"Q {x:0.00}", true);

@@ -129,7 +129,7 @@ public sealed class SoundFile : IDisposable
     }
 }
 
-public record Settings(double Pitch = 0, double Time = 1, double Gain = 0, bool Reverse = false,
+public record Settings(double PitchCents = 0, double Time = 1, double Gain = 0, bool Reverse = false,
     bool Normalize = false, Equalizer? Eq = null,
     double Vowel = 0, double Comp = 0, double Drive = 0, int OutputRate = 0);
 
@@ -141,7 +141,7 @@ public static class Engine
         int ch = input.Channels, rate = input.Rate;
         if (input.Data.Length * s.Time * Math.Max(1, (double)s.OutputRate / rate) > 96_000_000)
             throw new InvalidOperationException("输出过长，请先缩短选区。");
-        float[] data = s.Pitch != 0 || s.Time != 1 ? Stretch(input, s, cancel) : (float[])input.Data.Clone();
+        float[] data = s.PitchCents != 0 || s.Time != 1 ? Stretch(input, s, cancel) : (float[])input.Data.Clone();
         if (s.Reverse)
             for (int i = 0, j = data.Length - ch; i < j; i += ch, j -= ch)
                 for (int c = 0; c < ch; c++) (data[i + c], data[j + c]) = (data[j + c], data[i + c]);
@@ -205,7 +205,7 @@ public static class Engine
     static float[] Stretch(Clip input, Settings s, CancellationToken token)
     {
         int ch = input.Channels;
-        var st = new SoundTouchProcessor { SampleRate = input.Rate, Channels = ch, PitchSemiTones = (float)s.Pitch, Tempo = (float)(1 / s.Time) };
+        var st = new SoundTouchProcessor { SampleRate = input.Rate, Channels = ch, PitchSemiTones = (float)(s.PitchCents / 100.0), Tempo = (float)(1 / s.Time) };
         var result = new float[Math.Max(1, (int)Math.Round(input.Frames * s.Time)) * ch];
         int written = 0;
         void Drain()

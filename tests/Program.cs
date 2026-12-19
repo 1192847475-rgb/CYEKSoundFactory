@@ -49,10 +49,10 @@ class Checks
             var rev = Engine.Render(stereo, new(Reverse: true));
             Check(rev.Data.SequenceEqual(new[] { .5f, .6f, .3f, .4f, .1f, .2f }), "stereo reverse");
             Check(stereo.Slice(0, 2d / 3).Data.Length == 4 && stereo.Data[0] == .1f, "non destructive crop");
-            foreach (var (pitch, time, hz) in new[] { (12, 1d, 880), (-12, 1d, 220), (0, 1.5, 440), (5, .75, 587) })
+            foreach (var (pitch, time, hz) in new[] { (1200, 1d, 880), (-1200, 1d, 220), (0, 1d, 440), (100, 1d, 466), (0, 1.5, 440), (500, .75, 587) })
             {
-                var x = Engine.Render(input, new(Pitch: pitch, Time: time));
-                Check(Math.Abs(x.Seconds - time) < .001 && Math.Abs(Hz(x) - hz) < 8, $"pitch {pitch} st, {Hz(x):0.0} Hz, {x.Seconds}s");
+                var x = Engine.Render(input, new(PitchCents: pitch, Time: time));
+                Check(Math.Abs(x.Seconds - time) < .001 && Math.Abs(Hz(x) - hz) < 8, $"pitch {pitch} cents, {Hz(x):0.0} Hz, {x.Seconds}s");
             }
             foreach (int rate in new[] { 22050, 44100, 96000, 192000 })
             {
@@ -71,7 +71,7 @@ class Checks
             foreach (int length in new[] { 960, 2400, 4800, 9600 })
             {
                 var shortClip = input with { Data = input.Data[..length] };
-                var x = Engine.Render(shortClip, new(Pitch: -4, Time: 1.2));
+                var x = Engine.Render(shortClip, new(PitchCents: -400, Time: 1.2));
                 Check(x.Data.Any(s => Math.Abs(s) > .01), $"stretch {length / 48}ms");
             }
             foreach (int slope in new[] { 6, 12, 24, 36, 48 })
@@ -178,7 +178,7 @@ class Checks
                 var rack = Find<WaveView>("Output");
                 var cut = view.Audio!.Slice(.1, .65);
                 Check(rack.Audio != null && rack.Audio.Data.SequenceEqual(cut.Data), "send selection to rack");
-                var pitch = Engine.Render(cut, new(Pitch: 3, Time: 1.1));
+                var pitch = Engine.Render(cut, new(PitchCents: 300, Time: 1.1));
                 Check(pitch.Data.All(float.IsFinite) && pitch.Data.Any(x => Math.Abs(x) > .001), "pitch actual sample");
                 var dry = ShellPath(MainWindow.ExportForDrag(cut, false));
                 Check(SoundFile.Read(dry).Frames == cut.Frames, "CF_HDROP dry selection");
@@ -189,6 +189,16 @@ class Checks
                 var wet = SoundFile.Read(ShellPath(MainWindow.ExportForDrag(rack.Audio, true)));
                 Check(wet.Frames == cut.Frames && Math.Abs(wet.Data[100] - rack.Audio.Data[100]) < .000001, "CF_HDROP wet WAV");
                 Shot("Factory");
+                var previewPitch=Find<Dial>("PreviewPitch");
+                var rackPitch=(Dial)Find<System.Windows.Controls.Primitives.UniformGrid>("TimeDials").Children[0];
+                foreach (var dial in new[]{previewPitch,rackPitch})
+                {
+                    Check(dial.IsPitch && dial.Min==-1200 && dial.Max==1200 && dial.Value==0 && dial.Step==1 && dial.Format(0)=="0 音分","centered cents dial");
+                    Check(dial.Format(-1200)=="-1200 音分" && dial.Format(1200)=="+1200 音分","signed octave endpoints");
+                }
+                previewPitch.SetValueDirect(-1200);rackPitch.SetValueDirect(1200);
+                Shot("Cents");
+                previewPitch.Reset();rackPitch.Reset();
                 Click("FilterMode");
                 void EnableCut(string name, bool on)
                 {
