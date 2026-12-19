@@ -35,7 +35,7 @@ public partial class MainWindow
         Line("CYEKSoundFactory    /    音效工厂", 16, Paint.Mint, 0);
         Line(Updates.Tag + "  测试版", 26, Paint.White);
         Line("浏览与试听", 15, Paint.Mint, 20);
-        Line("文件夹检索和星级评分，选区独立循环，实时 LUFS-M 与 dBFS 电平表。", 14, Paint.White);
+        Line("文件夹检索和星级评分，选区独立循环，实时 LUFS-M 响度与峰值电平表。", 14, Paint.White);
         Line("编辑与拖出", 15, Paint.Mint, 16);
         Line("反转、音分移调、时间拉伸、双切 EQ 和动态处理。拖出选区即可生成 24 位 WAV。", 14, Paint.White);
         Line("界面与更新", 15, Paint.Mint, 16);

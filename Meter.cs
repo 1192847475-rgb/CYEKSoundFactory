@@ -59,6 +59,6 @@ public sealed class MeterView : FrameworkElement
             Paint.Text(dc, this, double.IsNegativeInfinity(value) ? "−∞" : value.ToString("0.0"), ActualWidth - 27, y - 8, value >= warn ? Red : Paint.White, 12, true);
         }
         Row("LUFS-M", loudness, ActualHeight / 2 - 8, -9);
-        Row("dBFS", peak, ActualHeight / 2 + 8, 0);
+        Row("ds", peak, ActualHeight / 2 + 8, 0);
     }
 }
