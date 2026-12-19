@@ -223,6 +223,7 @@ class Checks
                     Check(bus.IsPlaying(true), "automatic preview respects rack playback");
                     bus.Stop(true);
                 }
+                Check(Find<TreeView>("Folders").TranslatePoint(new Point(),Find<DockPanel>("Side")).Y<=56 && Find<TextBlock>("TotalFiles").Text==files.Items.Count.ToString("N0"),"one-row library count and compact folder header");
                 Shot("Preview");
                 object? Call(string method, params object[] args) => typeof(MainWindow).GetMethod(method, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(w, args);
                 var busy = (long)Call("BeginBusy", "正在加载素材库", "正在建立索引…", true)!;

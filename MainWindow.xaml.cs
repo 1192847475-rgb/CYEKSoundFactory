@@ -137,7 +137,7 @@ public partial class MainWindow : Window
     {
         rebuilding = true;
         Folders.Items.Clear();
-        All.Content = $"全部音效     {entries.Count:N0}";
+        TotalFiles.Text = entries.Count.ToString("N0");
         TreeViewItem? chosen = null;
         foreach (var root in library.Roots)
         {

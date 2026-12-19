@@ -53,14 +53,18 @@
 <Grid x:Name="Browser" Grid.Row="1" Background="#181B22">
 <Grid.ColumnDefinitions><ColumnDefinition Width="272" MinWidth="155" MaxWidth="360"/><ColumnDefinition Width="4"/><ColumnDefinition/></Grid.ColumnDefinitions>
 <DockPanel x:Name="Side" Background="#1D2028">
-    <DockPanel DockPanel.Dock="Top" Height="55" Margin="16,0,10,0">
-        <Button DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE72C;" ToolTip="刷新索引  F5" Click="Refresh"/>
-        <TextBlock Text="素材库" FontWeight="SemiBold" FontSize="15"/>
-    </DockPanel>
-    <Button DockPanel.Dock="Top" Margin="12,0,12,12" Foreground="{StaticResource Mint}" Background="#233C3C" Height="38" Click="AddFolder" Content="＋   添加音效文件夹"/>
-    <Button DockPanel.Dock="Top" x:Name="All" Margin="12,0,12,8" Height="35" Click="ShowAll" Content="全部音效"/>
-    <Border DockPanel.Dock="Top" Margin="15,6" Height="1" Background="{StaticResource Line}"/>
-    <TextBlock DockPanel.Dock="Top" Margin="16,8,0,6" Foreground="{StaticResource Dim}" FontSize="13" Text="文件夹"/>
+    <Border DockPanel.Dock="Top" Height="55" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+        <DockPanel Margin="8,0,6,0">
+            <Button DockPanel.Dock="Right" Style="{StaticResource Icon}" Width="26" Margin="1,0" Padding="0" Content="&#xE72C;" ToolTip="刷新索引  F5" AutomationProperties.Name="刷新索引" Click="Refresh"/>
+            <Button DockPanel.Dock="Right" Style="{StaticResource Icon}" Width="26" Margin="1,0" Padding="0" Content="&#xE710;" Foreground="{StaticResource Mint}" ToolTip="添加音效文件夹" AutomationProperties.Name="添加音效文件夹" Click="AddFolder"/>
+            <Button x:Name="All" HorizontalAlignment="Left" Margin="0" Padding="4,0" Background="Transparent" Click="ShowAll" ToolTip="返回全部音效">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="全部音效" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="TotalFiles" Margin="7,0,0,0" Foreground="{StaticResource Mint}" FontFamily="Consolas" Text="0"/>
+                </StackPanel>
+            </Button>
+        </DockPanel>
+    </Border>
     <TreeView x:Name="Folders" Background="Transparent" BorderThickness="0" Margin="8,0,3,8" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectedItemChanged="FolderChanged">
         <TreeView.Resources>
             <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#2B4949"/>
