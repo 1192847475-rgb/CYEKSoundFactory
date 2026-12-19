@@ -12,17 +12,19 @@ public partial class MainWindow
 
     void LayoutWorkspace()
     {
-        bool narrow = ActualWidth < 1190;
+        double width = ActualWidth / Scale;
+        Meters.Width = Math.Clamp(width * .25, 240, 420);
+        bool narrow = width < 1190;
         bool switchMode = narrow != stacked;
         stacked = narrow;
-        SearchBar.Width = Math.Clamp(ActualWidth - 523, 185, 490);
-        Hint.Text = ActualWidth < 975 ? "搜索音效   Ctrl + F" : "搜索文件名或路径，空格分词       Ctrl + F";
+        SearchBar.Width = Math.Clamp(width - 523, 185, 490);
+        Hint.Text = width < 975 ? "搜索音效   Ctrl + F" : "搜索文件名或路径，空格分词       Ctrl + F";
         Shortcuts.Text = narrow ? "R  反转    ·    Space  播放    ·    F1  帮助" :
             "R  反转     ·     P / N  自动分段     ·     Space  播放 / 暂停     ·     Esc  停止     ·     F1  帮助";
         Files.RowHeight = narrow ? 39 : 42;
         if (switchMode)
         {
-            showFolders = !narrow;
+            showFolders = Profile.ShowFolders ?? !narrow;
             SetSidebar();
             var cols = Decks.ColumnDefinitions;
             var rows = Decks.RowDefinitions;
@@ -49,6 +51,7 @@ public partial class MainWindow
             Shell.RowDefinitions[3].Height = Star(narrow ? 53 : 3);
             Shell.RowDefinitions[3].MinHeight = narrow ? 484 : 315;
             KnobStrip.Height = narrow ? 94 : 104;
+            RestoreSplits();
         }
         SizeEditors();
     }
@@ -74,7 +77,8 @@ public partial class MainWindow
     void ToggleFolders(object sender, RoutedEventArgs e)
     {
         showFolders = !showFolders;
-        SetSidebar();
+        Profile.ShowFolders = showFolders;
+        SetSidebar(); SaveLibrary();
     }
 
     void SetSidebar()
@@ -86,7 +90,7 @@ public partial class MainWindow
         var column = Browser.ColumnDefinitions[0];
         column.MinWidth = showFolders ? 175 : 0;
         column.MaxWidth = narrow ? 260 : 440;
-        column.Width = new(showFolders ? (narrow ? 218 : 272) : 0);
+        column.Width = new(showFolders ? (Profile.FolderWidth > 0 ? Profile.FolderWidth : narrow ? 218 : 272) : 0);
         Browser.ColumnDefinitions[1].Width = new(showFolders ? 5 : 0);
     }
 

@@ -20,6 +20,8 @@ public sealed class Monitor(bool offline = false) : ISampleProvider, IDisposable
     readonly object gate = new();
     readonly Deck preview = new(), factory = new();
     Deck? active;
+    LevelMeter levels = new();
+    public (double Lufs, double Peak) Levels { get { lock (gate) return levels.Read(); } }
     public Deck this[bool rack] => rack ? factory : preview;
     public bool IsPlaying(bool rack) { lock (gate) return active == this[rack]; }
     public double? Position(bool rack)
@@ -50,6 +52,7 @@ public sealed class Monitor(bool offline = false) : ISampleProvider, IDisposable
             d.Audio = clip;
             d.Loop = loop;
             SetBounds(d, clip, a, b, seek);
+            if (active != d) levels = new LevelMeter();
             active = d;
         }
     }
@@ -85,13 +88,17 @@ public sealed class Monitor(bool offline = false) : ISampleProvider, IDisposable
         Array.Clear(buffer, offset, count);
         lock (gate)
         {
-            if (active is not { } d || d.Audio is not { } clip) return count;
+            if (active is not { } d || d.Audio is not { } clip)
+            {
+                for (int i = 0; i < count; i += 2) levels.Add(0, 0);
+                return count;
+            }
             int ch = clip.Channels;
             for (int i = offset; i < offset + count; i += 2)
             {
                 if (d.Pos >= d.End)
                 {
-                    if (!d.Loop) { active = null; d.Clear(); break; }
+                    if (!d.Loop) { active = null; d.Clear(); for (int j = i; j < offset + count; j += 2) levels.Add(0, 0); break; }
                     d.Pos = d.Begin + (d.Pos - d.End) % (d.End - d.Begin);
                 }
                 int frame = (int)d.Pos;
@@ -100,8 +107,10 @@ public sealed class Monitor(bool offline = false) : ISampleProvider, IDisposable
                 for (int c = 0; c < 2; c++)
                 {
                     float y = clip.Data[frame * ch + c % ch];
-                    buffer[i + c] = (y + frac * (clip.Data[next * ch + c % ch] - y)) * d.Volume;
+                    buffer[i + c] = (y + frac * (clip.Data[next * ch + c % ch] - y));
                 }
+                levels.Add(buffer[i], buffer[i + 1]);
+                buffer[i] *= d.Volume; buffer[i + 1] *= d.Volume;
                 d.Pos += clip.Rate / 48000.0;
             }
         }

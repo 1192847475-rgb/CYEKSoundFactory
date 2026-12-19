@@ -11,7 +11,7 @@ namespace CYEKSoundFactory;
 public partial class MainWindow : Window
 {
     readonly Library library = Library.Load<Library>("library.json");
-    readonly Monitor monitor = new();
+    readonly Monitor monitor = new(offline: AppContext.GetData("TestHome") != null);
     readonly DispatcherTimer tick = new() { Interval = TimeSpan.FromMilliseconds(25) };
     List<Entry> entries = [];
     int minimum;
@@ -32,7 +32,9 @@ public partial class MainWindow : Window
             Metadata.Visibility = LeftPane.ActualWidth >= 575 ? Visibility.Visible : Visibility.Collapsed;
             PreviewDials.Width = Math.Clamp(LeftPane.ActualWidth * .27, 151, 192);
         };
+        Shell.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent, new System.Windows.Controls.Primitives.DragCompletedEventHandler(RememberSplit));
         InitRack();
+        ApplyScale(library.UiPercent);
         Volume.Value = library.MonitorDb;
         RackVolume.Value = library.RackDb;
         Auto.IsChecked = library.Auto;
@@ -44,7 +46,11 @@ public partial class MainWindow : Window
         {
             var args = Environment.GetCommandLineArgs().Skip(1).Where(Directory.Exists).ToList();
             foreach (var path in args) AddRoot(path);
+            if (Environment.GetCommandLineArgs().Contains("--resume")) PrepareResume();
+            if (AppContext.GetData("TestHome") == null && !library.HideNotes) ShowNotes();
             await Rescan();
+            await RestoreSession();
+            if (AppContext.GetData("TestHome") == null && library.AutoUpdate && IsVisible) await UpdateCheck(false);
         };
         Closing += (_, _) =>
         {
@@ -103,11 +109,17 @@ public partial class MainWindow : Window
     {
         scan.Cancel(); scan = new();
         var token = scan.Token;
-        Status.Text = "正在扫描音效…";
+        var task = BeginBusy("正在查找音效文件", "正在读取文件夹…", true);
         SaveLibrary();
         try
         {
-            var progress = new Progress<int>(n => { if (!token.IsCancellationRequested) Status.Text = $"正在扫描  {n:N0} 个音效…"; });
+            var progress = new Progress<ScanProgress>(p =>
+            {
+                if (token.IsCancellationRequested || task != busyId) return;
+                BusyTitle.Text = p.Total > 0 ? "正在加载素材库" : "正在查找音效文件";
+                SetProgress(p.Total > 0 ? 100d * p.Count / p.Total : null,
+                    (p.Total > 0 ? $"{p.Count:N0} / {p.Total:N0}" : $"已找到 {p.Count:N0} 个文件") + "    " + p.Name);
+            });
             var roots = library.Roots.ToArray();
             var data = await Task.Run(() => Library.Scan(roots, progress, token), token);
             if (token.IsCancellationRequested) return;
@@ -117,8 +129,9 @@ public partial class MainWindow : Window
             Filter();
             Status.Text = $"素材库   {entries.Count:N0} 个音效" + (data.Failed > 0 ? $"    ·    跳过 {data.Failed} 个不可读项目" : "");
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) { Status.Text = "已取消扫描"; }
         catch (Exception ex) { Status.Text = ex.Message; }
+        finally { EndBusy(task); }
     }
     void BuildTree()
     {
@@ -194,7 +207,7 @@ public partial class MainWindow : Window
         var tokens = Search.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var items = entries.Where(x => x.Rating >= minimum && x.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
             && tokens.All(t => x.Path.Contains(t, StringComparison.OrdinalIgnoreCase))).ToList();
-        var last = (Files.SelectedItem as Entry)?.Path;
+        var last = resume?.Source ?? (Files.SelectedItem as Entry)?.Path;
         Files.ItemsSource = items;
         Location.Text = $"{(folder == null ? "全部音效" : Path.GetFileName(folder))}    /    {items.Count:N0}";
         Location.ToolTip = folder;
@@ -247,19 +260,23 @@ public partial class MainWindow : Window
         ClearPreview();
         int seq = loadSequence;
         if (Files.SelectedItem is not Entry entry) return;
+        bool playOnSelect = library.Auto && !Busy.IsVisible && !Search.IsKeyboardFocusWithin && !monitor.IsPlaying(true);
         ClipName.Text = entry.Name; ClipName.ToolTip = $"{entry.Path}\n{entry.SampleRate}  ·  {entry.Depth}  ·  {entry.Layout}";
         rackActive = false;
         try
         {
             await Task.Delay(30);
             if (seq != loadSequence) return;
-            var clip = await Task.Run(() => SoundFile.Read(entry.Path));
+            var clip = await ReadAudio(entry.Path, () => seq == loadSequence);
             if (seq != loadSequence) return;
             source = clip;
             Preview.Set(clip);
+            var saved = resume;
+            if (saved?.Source == entry.Path) Preview.SelectRegion(saved.A, saved.B);
+            if (saved != null) { rackActive = saved.RackActive; resume = null; }
             Metadata.Text = $"{entry.SampleRate}  ·  {entry.Depth}  ·  {entry.Layout}";
             Status.Text = entry.Path;
-            await RenderPreview(library.Auto && IsActive && !monitor.IsPlaying(true));
+            await RenderPreview(saved == null && playOnSelect && library.Auto && !monitor.IsPlaying(true));
         }
         catch (Exception ex) { if (seq == loadSequence) Status.Text = ex.Message; }
     }
@@ -270,7 +287,9 @@ public partial class MainWindow : Window
     }
     void ListDown(object sender, MouseButtonEventArgs e)
     {
-        listOrigin = ParentOf<DataGridRow>(e.OriginalSource) != null && ParentOf<Stars>(e.OriginalSource) == null ? e.GetPosition(Files) : null;
+        var row = ParentOf<DataGridRow>(e.OriginalSource);
+        listOrigin = row != null && ParentOf<Stars>(e.OriginalSource) == null ? e.GetPosition(Files) : null;
+        if (listOrigin != null && row!.IsSelected && library.Auto && !monitor.IsPlaying(true) && e.ClickCount == 1) Play(false);
         rackActive = false;
     }
     void ListMove(object sender, MouseEventArgs e)
@@ -316,6 +335,7 @@ public partial class MainWindow : Window
     }
     void Keys(object sender, KeyEventArgs e)
     {
+        if (Busy.IsVisible) { if (e.Key == Key.Escape && CancelScan.IsVisible) scan.Cancel(); e.Handled = true; return; }
         if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { Search.Focus(); Search.SelectAll(); }
         else if (Search.IsKeyboardFocusWithin)
         {

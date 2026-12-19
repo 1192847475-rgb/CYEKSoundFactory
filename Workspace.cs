@@ -1,0 +1,124 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Shell;
+
+namespace CYEKSoundFactory;
+public record ScanProgress(int Count, int Total, string Name);
+
+public partial class MainWindow
+{
+    long busyId;
+    double Scale = 1;
+    long BeginBusy(string title, string details, bool cancellable = false)
+    {
+        BusyTitle.Text = title;
+        CancelScan.Visibility = cancellable ? Visibility.Visible : Visibility.Collapsed;
+        Busy.Visibility = Visibility.Visible;
+        SetProgress(null, details);
+        return ++busyId;
+    }
+    void SetProgress(double? percent, string details)
+    {
+        Progress.IsIndeterminate = percent == null;
+        Progress.Value = percent ?? 0;
+        BusyValue.Text = percent == null ? "…" : $"{percent:0}%";
+        BusyDetails.Text = details;
+    }
+    void EndBusy(long id)
+    {
+        if (busyId != id) return;
+        busyId++;
+        Busy.Visibility = Visibility.Collapsed;
+        Progress.IsIndeterminate = false;
+    }
+    void CancelIndex(object sender, RoutedEventArgs e) => scan.Cancel();
+    async Task<Clip> ReadAudio(string path, Func<bool> current)
+    {
+        long busy = 0;
+        int last = 0;
+        var name = Path.GetFileName(path);
+        var report = new Progress<int>(p =>
+        {
+            last = p;
+            if (busy != 0 && busyId == busy) SetProgress(p, name);
+        });
+        var read = Task.Run(() => SoundFile.Read(path, report));
+        try
+        {
+            if (await Task.WhenAny(read, Task.Delay(90)) != read && current() && !Busy.IsVisible)
+            {
+                busy = BeginBusy("正在加载音频", name);
+                SetProgress(last, name);
+            }
+            return await read;
+        }
+        finally { if (busy != 0) EndBusy(busy); }
+    }
+    void ApplyScale(int percent)
+    {
+        library.UiPercent = Math.Clamp(percent, 70, 125);
+        Scale = library.UiPercent / 100d;
+        Shell.LayoutTransform = new ScaleTransform(Scale, Scale);
+        WindowChrome.GetWindowChrome(this).CaptionHeight = 48 * Scale;
+        LayoutWorkspace();
+    }
+    void MenuClick(object sender, RoutedEventArgs e)
+    {
+        var button = (Button)sender;
+        var menu = new ContextMenu { PlacementTarget = button, Placement = PlacementMode.Bottom, MinWidth = 198, FontSize = 14 };
+        void Add(string title, Action action, bool? selected = null, string key = "")
+        {
+            var item = new MenuItem
+            {
+                Header = title,
+                IsCheckable = selected.HasValue,
+                IsChecked = selected == true,
+                InputGestureText = key,
+                Padding = new Thickness(10, 6, 16, 6)
+            };
+            item.Click += (_, _) => action();
+            menu.Items.Add(item);
+        }
+        void Sep() => menu.Items.Add(new Separator());
+        switch (button.Tag as string)
+        {
+            case "General":
+                Add("添加音效文件夹…", () => AddFolder(this, e));
+                Add("刷新素材库", () => Refresh(this, e), null, "F5");
+                Add("定位搜索框", () => { Search.Focus(); Search.SelectAll(); }, null, "Ctrl+F");
+                Sep(); Add("打开拖出目录", () => OpenRenders(this, e));
+                Add("退出", Close); break;
+            case "Layout":
+                Add("最大化", () => WindowState = WindowState.Maximized);
+                Add("半屏", () => HalfWindow(this, e));
+                Add("显示素材库目录", () => ToggleFolders(this, e), showFolders);
+                Add("恢复默认布局", () => { library.Wide = new(); library.Narrow = new(); stacked = null; ApplyScale(100); SaveLibrary(); });
+                Sep();
+                foreach (int n in new[] { 70, 80, 90, 100, 110, 125 })
+                    Add($"界面缩放    {n}%", () => { ApplyScale(n); SaveLibrary(); }, library.UiPercent == n);
+                break;
+            case "Settings":
+                Add("选择时自动试听", () => { Auto.IsChecked = !library.Auto; AutoChanged(this, e); }, library.Auto);
+                Add("启动时检查更新", () => { library.AutoUpdate = !library.AutoUpdate; SaveLibrary(); }, library.AutoUpdate);
+                Add("启动时显示版本说明", () => { library.HideNotes = !library.HideNotes; SaveLibrary(); }, !library.HideNotes);
+                Sep(); Add("重置监听音量至 −12 dB", () => { Volume.Value = RackVolume.Value = -12; SaveLibrary(); }); break;
+            case "About":
+                Add("版本说明   " + Updates.Tag, ShowNotes);
+                Add("检查更新…", () => CheckUpdates(this, e));
+                Add("在 GitHub 查看项目", () => OpenWeb("")); break;
+            case "Help":
+                Add("操作指南和快捷键", () => Help(this, e), null, "F1");
+                Add("反馈问题", () => OpenWeb("/issues"));
+                Add("下载历史版本", () => OpenWeb("/releases")); break;
+        }
+        menu.IsOpen = true;
+    }
+    void OpenWeb(string suffix)
+    {
+        try { Process.Start(new ProcessStartInfo("https://github.com/" + Updates.Repo + suffix) { UseShellExecute = true }); }
+        catch (Exception error) { Status.Text = error.Message; }
+    }
+}

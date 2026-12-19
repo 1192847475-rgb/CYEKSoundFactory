@@ -73,7 +73,8 @@ public partial class MainWindow
         int extra = detailed ? 65 : 0;
         Decks.RowDefinitions[2].MinHeight = narrow ? 282 + extra : 0;
         Shell.RowDefinitions[3].MinHeight = (narrow ? 484 : 315) + extra;
-        MinHeight = (narrow ? 790 : 680) + extra;
+        MinHeight = ((narrow ? 825 : 715) + extra) * Scale;
+        MinWidth = 740 * Scale;
     }
     void SlopeMenu(object sender, RoutedEventArgs e)
     {

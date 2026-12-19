@@ -108,6 +108,7 @@ public partial class MainWindow
     }
     void UpdateTransport()
     {
+        Meters.Display(monitor.Levels);
         PreviewPlay.Content = monitor.IsPlaying(false) ? "\uE769" : "\uE768";
         RackPlay.Content = monitor.IsPlaying(true) ? "\uE769" : "\uE768";
         Preview.CursorAt(monitor.Position(false) ?? -1);
@@ -163,6 +164,13 @@ public partial class MainWindow
         monitor.Stop(true);
         input = result = null; Output.Set(null);
         if (EqPanel.IsVisible) ShowEq(this, e);
+        foreach (var d in knobs) d.Reset();
+        Reverse.IsChecked = Norm.IsChecked = Bypass.IsChecked = RackLoop.IsChecked = false;
+        monitor[true].Loop = false;
+        LowOn.IsChecked = HighOn.IsChecked = false;
+        LowHz.Reset(); HighHz.Reset(); lowSlope = 24; highSlope = 12;
+        outputRate = 0; OutputHz.Content = "原采样率  ▾"; OutputInfo.Text = "";
+        DragRack.IsEnabled = Trim.IsEnabled = false; RackTitle.ToolTip = null;
         rackActive = false; RackTitle.Text = "";
         DropZone.Visibility = Visibility.Visible;
         RackTools.Visibility = RackBody.Visibility = Visibility.Collapsed;
@@ -306,7 +314,7 @@ public partial class MainWindow
         int seq = ++dropId;
         try
         {
-            var loaded = await Task.Run(() => SoundFile.Read(path));
+            var loaded = await ReadAudio(path, () => seq == dropId);
             if (seq == dropId) LoadRack(loaded);
         }
         catch (Exception ex) { Status.Text = ex.Message; }

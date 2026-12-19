@@ -24,7 +24,13 @@ public class Library
     public static readonly string Renders = Path.Combine(Home, "Renders");
     public List<string> Roots { get; set; } = [];
     public Dictionary<string, int> Ratings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-    public bool Auto { get; set; }
+    public PaneLayout Wide { get; set; } = new();
+    public PaneLayout Narrow { get; set; } = new();
+    public bool HideNotes { get; set; }
+    public bool AutoUpdate { get; set; } = true;
+    public int UiPercent { get; set; } = 100;
+    [System.Text.Json.Serialization.JsonPropertyName("AutoPreview")]
+    public bool Auto { get; set; } = true;
     public double RackDb { get; set; } = -12;
     public double MonitorDb { get; set; } = -12;
     public string? LastFolder { get; set; }
@@ -44,12 +50,13 @@ public class Library
     public void Save() => Store("library.json", this);
     public static bool Supported(string path) => Path.GetExtension(path).ToLowerInvariant() is
         ".aif" or ".aiff" or ".aifc" or ".wav" or ".wave" or ".flac" or ".ogg" or ".mp3" or ".caf" or ".w64" or ".rf64";
-    public static (List<Entry> Items, int Failed) Scan(string[] roots, IProgress<int> progress, CancellationToken token)
+    public static (List<Entry> Items, int Failed) Scan(string[] roots, IProgress<ScanProgress> progress, CancellationToken token)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var cache = Load<List<Entry>>("index.json").ToDictionary(x => x.Path, StringComparer.OrdinalIgnoreCase);
         var result = new List<Entry>();
         var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System };
+        var pending = new List<FileInfo>();
         int failed = 0;
         foreach (var root in roots)
         {
@@ -59,23 +66,33 @@ public class Library
                 {
                     token.ThrowIfCancellationRequested();
                     if (!Supported(file.Name) || !seen.Add(file.FullName)) continue;
-                    try
-                    {
-                        if (!cache.TryGetValue(file.FullName, out var item) || item.Modified != file.LastWriteTimeUtc.Ticks || item.Bytes != file.Length)
-                        {
-                            using var sound = new SoundFile(file.FullName);
-                            var h = sound.Header;
-                            item = new(file.FullName, file.LastWriteTimeUtc.Ticks, file.Length, h.Frames / (double)h.Rate, h.Rate, h.Channels, h.Bits);
-                        }
-                        result.Add(item);
-                        if (result.Count % 500 == 0) progress.Report(result.Count);
-                    }
-                    catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException) { failed++; }
+                    pending.Add(file);
+                    if (pending.Count % 250 == 0) progress.Report(new(pending.Count, 0, file.Name));
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { failed++; }
         }
+        int done = 0;
+        foreach (var file in pending)
+        {
+            token.ThrowIfCancellationRequested();
+            if (done % 20 == 0) progress.Report(new(done, pending.Count, file.Name));
+            done++;
+            try
+            {
+                if (!cache.TryGetValue(file.FullName, out var item) || item.Modified != file.LastWriteTimeUtc.Ticks || item.Bytes != file.Length)
+                {
+                    using var sound = new SoundFile(file.FullName);
+                    var h = sound.Header;
+                    item = new(file.FullName, file.LastWriteTimeUtc.Ticks, file.Length, h.Frames / (double)h.Rate, h.Rate, h.Channels, h.Bits);
+                }
+                result.Add(item);
+
+            }
+            catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException) { failed++; }
+        }
         token.ThrowIfCancellationRequested();
+        progress.Report(new(done, done, "正在保存索引…"));
         Store("index.json", result);
         return (result, failed);
     }

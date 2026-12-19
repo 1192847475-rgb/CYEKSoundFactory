@@ -190,7 +190,7 @@ public class Dial : FrameworkElement
         var delta = e.GetPosition(this) - down;
         bool fine = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
         double distance = IsPitch && Math.Abs(delta.X) > Math.Abs(delta.Y) ? delta.X : -delta.Y;
-        Adjust(initial + distance / (fine ? (IsPitch ? Max-Min : 850) : 145));
+        Adjust(initial + distance / (fine ? (IsPitch ? Max - Min : 850) : 145));
     }
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {

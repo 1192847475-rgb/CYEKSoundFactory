@@ -139,7 +139,45 @@ class Checks
                 bus.Read(read, 0, 12);
                 Check(read.All(x => x == 0), $"rack={rack} disabling loop at boundary stops");
             }
-            if (args.Length > 0) RunWindow(home);
+            var meter = new LevelMeter();
+            for (int i = 0; i < 48000; i++)
+            {
+                double value = .1 * Math.Sin(2 * Math.PI * 997 * i / 48000);
+                meter.Add(value, value);
+            }
+            var level = meter.Read();
+            Check(Math.Abs(level.Lufs + 20) < .08 && Math.Abs(level.Peak + 20) < .01, $"K weighted LUFS-M {level.Lufs:F3}, dBFS {level.Peak:F3}");
+            for (int i = 0; i < 24000; i++) meter.Add(0, 0);
+            Check(double.IsNegativeInfinity(meter.Read().Lufs), "meter silence");
+            Check(Updates.Order("v0.1beta") < Updates.Order("v0.1beta2") && Updates.Order("v0.1beta2") < Updates.Order("v0.1") && Updates.Order("v0.1") < Updates.Order("v0.2beta"), "release version ordering");
+            var install = Directory.CreateDirectory(Path.Combine(home, "Installed")).FullName;
+            var update = Directory.CreateDirectory(Path.Combine(home, "Update")).FullName;
+            foreach (var name in Updates.Files)
+            {
+                File.WriteAllText(Path.Combine(install, name), "old");
+                File.WriteAllText(Path.Combine(update, name), "new");
+            }
+            string userFile = Path.Combine(install, "MyFile.txt");
+            File.WriteAllText(userFile, "preserve");
+            var zip = Path.Combine(home, "sample.zip");
+            System.IO.Compression.ZipFile.CreateFromDirectory(update, zip);
+            var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(zip)));
+            bool bad = false;
+            try { Updates.Validate(zip, new string('0', 64)); } catch (InvalidDataException) { bad = true; }
+            Check(bad, "tampered download rejected");
+            try { Updates.Install(install, zip, digest, () => throw new IOException("failed launch")); } catch (IOException) { }
+            Check(Updates.Files.All(n => File.ReadAllText(Path.Combine(install, n)) == "old"), "failed restart rolls back application files");
+            bool launched = false;
+            Updates.Install(install, zip, digest, () => launched = true);
+            Check(launched && File.ReadAllText(userFile) == "preserve" && Updates.Files.All(n => File.ReadAllText(Path.Combine(install, n)) == "new"), "update replaces only application files");
+            if (args.Length == 1 && args[0] == "--live")
+            {
+                var actual = Updates.Latest().GetAwaiter().GetResult()!;
+                Check(actual.Tag == Updates.Tag, "GitHub release discovered");
+                var downloaded = Updates.Download(actual, new Progress<double>()).GetAwaiter().GetResult();
+                Check(File.Exists(downloaded), "GitHub update ZIP verified");
+            }
+            else if (args.Length > 0) RunWindow(home);
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
@@ -172,7 +210,39 @@ class Checks
                 Console.WriteLine(Find<TextBlock>("Status").Text);
                 Check(files.Items.Count > 0 && view.Audio != null, $"library {files.Items.Count} files");
                 await Task.Delay(400);
+                var bus = (CYEKSoundFactory.Monitor)typeof(MainWindow).GetField("monitor", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(w)!;
+                Check(!bus.IsPlaying(false), "no unsolicited playback on startup");
+                if (files.Items.Count > 1)
+                {
+                    files.SelectedIndex = 1;
+                    await Task.Delay(300);
+                    Check(bus.IsPlaying(false), "automatic preview on selection");
+                    bus.Start(view.Audio!, true, true, 0, 1);
+                    files.SelectedIndex = 0;
+                    await Task.Delay(300);
+                    Check(bus.IsPlaying(true), "automatic preview respects rack playback");
+                    bus.Stop(true);
+                }
                 Shot("Preview");
+                object? Call(string method, params object[] args) => typeof(MainWindow).GetMethod(method, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(w, args);
+                var busy = (long)Call("BeginBusy", "正在加载素材库", "正在建立索引…", true)!;
+                Call("SetProgress", 50d, "正在加载音效文件…"); Shot("Progress");
+                Check(Find<Grid>("Busy").IsVisible && Find<ProgressBar>("Progress").Value == 50, "centered progress");
+                Call("EndBusy", busy);
+                Call("ApplyScale", 80); await Task.Delay(120);
+                Check(Math.Abs(Find<Grid>("Shell").LayoutTransform.Value.M11 - .8) < .001, "80% UI scale");
+                Call("ApplyScale", 100); await Task.Delay(150);
+                var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
+                timer.Tick += (_, _) =>
+                {
+                    timer.Stop();
+                    var note = app.Windows.OfType<Window>().Single(x => x != w);
+                    var panel = (StackPanel)note.Content;
+                    panel.Children.OfType<CheckBox>().Single().IsChecked = true;
+                    panel.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                };
+                timer.Start(); Call("ShowNotes");
+                Check(Library.Load<Library>("library.json").HideNotes, "release notes opt-out");
                 view.SelectRegion(.10, .65);
                 var handle = Find<Button>("DragClip");
                 void CheckPreviewHandle()
@@ -187,7 +257,7 @@ class Checks
                 var dropZone = Find<Grid>("DropZone");
                 dropZone.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
                     System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left)
-                    { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+                { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
                 await Task.Delay(250);
                 var rack = Find<WaveView>("Output");
                 var cut = view.Audio!.Slice(.1, .65);
@@ -203,16 +273,16 @@ class Checks
                 var wet = SoundFile.Read(ShellPath(MainWindow.ExportForDrag(rack.Audio, true)));
                 Check(wet.Frames == cut.Frames && Math.Abs(wet.Data[100] - rack.Audio.Data[100]) < .000001, "CF_HDROP wet WAV");
                 Shot("Factory");
-                var previewPitch=Find<Dial>("PreviewPitch");
-                var rackPitch=(Dial)Find<System.Windows.Controls.Primitives.UniformGrid>("TimeDials").Children[0];
-                foreach (var dial in new[]{previewPitch,rackPitch})
+                var previewPitch = Find<Dial>("PreviewPitch");
+                var rackPitch = (Dial)Find<System.Windows.Controls.Primitives.UniformGrid>("TimeDials").Children[0];
+                foreach (var dial in new[] { previewPitch, rackPitch })
                 {
-                    Check(dial.IsPitch && dial.Min==-1200 && dial.Max==1200 && dial.Value==0 && dial.Step==1 && dial.Format(0)=="0 音分","centered cents dial");
-                    Check(dial.Format(-1200)=="-1200 音分" && dial.Format(1200)=="+1200 音分","signed octave endpoints");
+                    Check(dial.IsPitch && dial.Min == -1200 && dial.Max == 1200 && dial.Value == 0 && dial.Step == 1 && dial.Format(0) == "0 音分", "centered cents dial");
+                    Check(dial.Format(-1200) == "-1200 音分" && dial.Format(1200) == "+1200 音分", "signed octave endpoints");
                 }
-                previewPitch.SetValueDirect(-1200);rackPitch.SetValueDirect(1200);
+                previewPitch.SetValueDirect(-1200); rackPitch.SetValueDirect(1200);
                 Shot("Cents");
-                previewPitch.Reset();rackPitch.Reset();
+                previewPitch.Reset(); rackPitch.Reset();
                 Click("FilterMode");
                 void EnableCut(string name, bool on)
                 {
@@ -223,6 +293,17 @@ class Checks
                 await Task.Delay(400);
                 Check(rack.Audio != null && !rack.Audio.Data.SequenceEqual(cut.Data) && Find<EqGraph>("Curve").IsVisible, "dual EQ panel");
                 Shot("EQ");
+                var audioBefore = rack.Audio!.Data;
+                rack.SelectRegion(.1, .7);
+                await (Task)Call("SaveSession")!;
+                Click("ClearButton");
+                Check(rack.Audio == null && !rack.Selected && Find<Grid>("DropZone").IsVisible && view.Audio != null && reverse.IsChecked == false, "Clear resets rack without affecting preview");
+                Call("PrepareResume");
+                await (Task)Call("RestoreSession")!;
+                await Task.Delay(450);
+                Check(rack.Audio!.Data.SequenceEqual(audioBefore) && rack.A == .1 && rack.B == .7 && reverse.IsChecked == true, "update restores input, EQ, reversal and selection");
+                Check(File.Exists(Path.Combine(home, "UpdateBackup", "library.json")), "library backed up before update");
+                rack.Reset();
                 w.Width = 853; w.Height = 1018; await Task.Delay(350); Shot("HalfEQ");
                 EnableCut("LowOn", false); EnableCut("HighOn", false); Click("FilterMode"); await Task.Delay(400);
                 w.Width = 853; w.Height = 1018; await Task.Delay(240);

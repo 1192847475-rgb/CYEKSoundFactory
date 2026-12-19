@@ -79,14 +79,24 @@ public sealed class SoundFile : IDisposable
         var file = Interlocked.Exchange(ref handle, IntPtr.Zero);
         if (file != IntPtr.Zero) sf_close(file);
     }
-    public static Clip Read(string path)
+    public static Clip Read(string path, IProgress<int>? progress = null)
     {
         using var file = new SoundFile(path);
         var h = file.Header;
         if (h.Channels > 2) throw new NotSupportedException("当前编辑器支持单声道和立体声。");
         if (h.Frames > 48_000_000 / h.Channels) throw new NotSupportedException("音频过长，当前编辑器最多载入 4800 万个采样点（合计所有声道）。");
         var data = new float[h.Frames * h.Channels];
-        var count = sf_readf_float(file.handle, data, h.Frames);
+        long count = 0;
+        var chunk = new float[Math.Min(data.Length, 131072 * h.Channels)];
+        while (count < h.Frames)
+        {
+            int frames = (int)Math.Min(chunk.Length / h.Channels, h.Frames - count);
+            int read = (int)sf_readf_float(file.handle, chunk, frames);
+            if (read <= 0) break;
+            Array.Copy(chunk, 0, data, count * h.Channels, read * h.Channels);
+            count += read;
+            progress?.Report((int)(100 * count / h.Frames));
+        }
         if (count <= 0) throw new InvalidDataException("解码失败");
         if (count < h.Frames) Array.Resize(ref data, (int)count * h.Channels);
         return new(Path.GetFileNameWithoutExtension(path), data, h.Rate, h.Channels);
