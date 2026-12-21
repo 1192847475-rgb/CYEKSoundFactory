@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 
 namespace CYEKSoundFactory;
 
@@ -18,9 +19,9 @@ public partial class MainWindow
         bool switchMode = narrow != stacked;
         stacked = narrow;
         SearchBar.Width = Math.Clamp(width - 523, 185, 490);
-        Hint.Text = width < 975 ? "搜索音效   Ctrl + F" : "搜索文件名或路径，空格分词       Ctrl + F";
-        Shortcuts.Text = narrow ? "R  反转    ·    Space  播放    ·    F1  帮助" :
-            "R  反转     ·     P / N  自动分段     ·     Space  播放 / 暂停     ·     Esc  停止     ·     F1  帮助";
+        Hint.Text = width < 975 ? "搜索音效   Ctrl + F" : "搜索文件名、路径、标签或备注，空格分词   Ctrl + F";
+        Shortcuts.Text = narrow ? "R 反转  ·  Space 停止 / 播放  ·  K 暂停  ·  F1 帮助" :
+            "R  反转     ·     P / N  自动分段     ·     Space  播放 / 停止     ·     K  暂停     ·     Esc  停止     ·     F1  帮助";
         Files.RowHeight = narrow ? 39 : 42;
         if (switchMode)
         {
@@ -62,11 +63,13 @@ public partial class MainWindow
         if (w <= 0) return;
         var cols = Files.Columns;
         void Show(int i, double width) => cols[i].Visibility = w >= width ? Visibility.Visible : Visibility.Collapsed;
-        Show(1, 610);
-        Show(3, 1030);
-        Show(4, 760);
-        Show(5, 1100);
-        Show(6, 930);
+        // 0 name, 1 waveform, 2 channels, 3 tags/note, 4 duration, 5 format, 6 rate, 7 bits, 8 rating.
+        // Name fills the remaining width; fixed columns are chosen so it never drops below 145 px.
+        Show(1, 600);
+        Show(6, 850);
+        Show(3, 860);
+        Show(5, 930);
+        Show(7, 1020);
         // Reserve the vertical scrollbar, then distribute the other pixels explicitly.
         double available = w - 19 - cols.Skip(2).Where(c => c.Visibility == Visibility.Visible).Sum(c => c.Width.Value);
         double spark = cols[1].Visibility == Visibility.Visible ? Math.Max(100, Math.Floor(available * .24)) : 0;
@@ -94,14 +97,121 @@ public partial class MainWindow
         Browser.ColumnDefinitions[1].Width = new(showFolders ? 5 : 0);
     }
 
+    // Picks the largest UI scale (up to 100%) that keeps at least 900 logical
+    // pixels across, so a docked third / quarter window still fits its panels.
+    public static int PresetPercent(double width)
+    {
+        foreach (int n in new[] { 100, 90, 80, 70 })
+            if (width >= 900 * n / 100d) return n;
+        return 70;
+    }
+    static bool ShiftHeld =>
+        Keyboard.IsKeyDown(Key.LeftShift) || Keyboard.IsKeyDown(Key.RightShift) ||
+        Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+
+    // Reads Shift at mouse-down so a released modifier cannot lose the right dock.
+    bool halfShift;
+    void HalfMouseDown(object sender, MouseButtonEventArgs e) => halfShift = ShiftHeld;
     void HalfWindow(object sender, RoutedEventArgs e)
+    {
+        bool right = halfShift || ShiftHeld;
+        halfShift = false;
+        PlaceWindow(1 / 2d, right);
+    }
+    void SetWindowFraction(double fraction) => PlaceWindow(fraction, ShiftHeld);
+    void PlaceWindow(double fraction, bool right)
     {
         var area = SystemParameters.WorkArea;
         WindowState = WindowState.Normal;
+        double width = Math.Floor(area.Width * fraction);
+        ApplyScale(PresetPercent(width));
+        SaveLibrary();
         WindowStartupLocation = WindowStartupLocation.Manual;
-        Width = area.Width / 2;
+        Width = width;
         Height = area.Height;
         Top = area.Top;
-        Left = area.Left + (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? area.Width / 2 : 0);
+        Left = right ? area.Left + area.Width - Width : area.Left;
+    }
+    void FullWindow(object sender, RoutedEventArgs e)
+    {
+        ApplyScale(PresetPercent(SystemParameters.WorkArea.Width));
+        SaveLibrary();
+        WindowState = WindowState.Maximized;
+    }
+    void ThirdWindow(object sender, RoutedEventArgs e) => PlaceWindow(1 / 3d, ShiftHeld);
+    void QuarterWindow(object sender, RoutedEventArgs e) => PlaceWindow(1 / 4d, ShiftHeld);
+
+    // Playback isolation: focusing another application pauses whichever deck
+    // was playing, keeping its position so K / play resumes where it stopped.
+    bool appWasActive;
+    void WindowActivatedHook(object? sender, EventArgs e) => appWasActive = true;
+    void WindowDeactivatedHook(object? sender, EventArgs e)
+    {
+        // Keep appWasActive until the foreground really belongs to another
+        // process; Deactivated can fire before the new window is reported.
+        Dispatcher.BeginInvoke(() =>
+        {
+            nint foreground = WindowLayer.ForegroundWindow();
+            var handle = new WindowInteropHelper(this).Handle;
+            if (!WindowLayer.IsForeignWindow(foreground, handle, Environment.ProcessId)) return;
+            appWasActive = false;
+            PauseForExternalApp(foreground);
+        }, System.Windows.Threading.DispatcherPriority.Input);
+    }
+    void PollFocusIsolation()
+    {
+        nint foreground = WindowLayer.ForegroundWindow();
+        var handle = new WindowInteropHelper(this).Handle;
+        if (foreground == handle) { appWasActive = true; return; }
+        if (appWasActive && WindowLayer.IsForeignWindow(foreground, handle, Environment.ProcessId))
+        {
+            appWasActive = false;
+            PauseForExternalApp(foreground);
+        }
+    }
+    bool PauseForExternalApp(nint foreground)
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        if (!WindowLayer.IsForeignWindow(foreground, handle, Environment.ProcessId)) return false;
+        bool paused = monitor.PauseIfPlaying(false) | monitor.PauseIfPlaying(true);
+        if (paused)
+        {
+            UpdateTransport();
+            Status.Text = "已切换到其他应用，播放已暂停";
+        }
+        return paused;
+    }
+
+    long blockedBehind;
+    void FlipTopmost()
+    {
+        library.AlwaysOnTop = !library.AlwaysOnTop;
+        SaveLibrary();
+        SyncTopmost();
+    }
+    // Keeps the editor above DAWs and other normal windows, but yields when
+    // another app goes full screen in front (games, videos, presentations).
+    void SyncTopmost()
+    {
+        if (!IsLoaded) return;
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == 0) return;
+        nint foreground = 0;
+        bool external = library.AlwaysOnTop && WindowLayer.ForegroundFullscreen(handle, Environment.ProcessId, out foreground);
+        if (library.AlwaysOnTop && !external)
+        {
+            blockedBehind = 0;
+            if (!Topmost) Topmost = true;
+        }
+        else
+        {
+            if (Topmost) Topmost = false;
+            if (external)
+            {
+                if (blockedBehind != foreground.ToInt64()) WindowLayer.PlaceBehind(handle, foreground);
+                blockedBehind = foreground.ToInt64();
+            }
+            else blockedBehind = 0;
+        }
     }
 }

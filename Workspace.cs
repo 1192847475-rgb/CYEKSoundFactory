@@ -35,7 +35,7 @@ public partial class MainWindow
         Progress.IsIndeterminate = false;
     }
     void CancelIndex(object sender, RoutedEventArgs e) => scan.Cancel();
-    async Task<Clip> ReadAudio(string path, Func<bool> current)
+    async Task<Clip> ReadAudio(string path, CancellationToken token, Func<bool> current)
     {
         long busy = 0;
         int last = 0;
@@ -43,17 +43,30 @@ public partial class MainWindow
         var report = new Progress<int>(p =>
         {
             last = p;
-            if (busy != 0 && busyId == busy) SetProgress(p, name);
+            if (busy != 0 && busyId == busy && !token.IsCancellationRequested) SetProgress(p, name);
         });
-        var read = Task.Run(() => SoundFile.Read(path, report));
+        // One decode at a time: rapid selection changes cancel the previous read
+        // at the next chunk instead of stacking large temporary buffers.
+        var read = Task.Run(async () =>
+        {
+            await DecodeGate.WaitAsync(token);
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                return SoundFile.Read(path, report, token);
+            }
+            finally { DecodeGate.Release(); }
+        }, token);
         try
         {
-            if (await Task.WhenAny(read, Task.Delay(90)) != read && current() && !Busy.IsVisible)
+            if (await Task.WhenAny(read, Task.Delay(90)) != read && current() && !token.IsCancellationRequested && !Busy.IsVisible)
             {
                 busy = BeginBusy("正在加载音频", name);
                 SetProgress(last, name);
             }
-            return await read;
+            var clip = await read;
+            token.ThrowIfCancellationRequested();
+            return clip;
         }
         finally { if (busy != 0) EndBusy(busy); }
     }
@@ -63,6 +76,8 @@ public partial class MainWindow
         Scale = library.UiPercent / 100d;
         Shell.LayoutTransform = new ScaleTransform(Scale, Scale);
         WindowChrome.GetWindowChrome(this).CaptionHeight = 48 * Scale;
+        MinWidth = 740 * Scale;
+        MinHeight = 720 * Scale;
         LayoutWorkspace();
     }
     void MenuClick(object sender, RoutedEventArgs e)
@@ -92,9 +107,12 @@ public partial class MainWindow
                 Sep(); Add("打开拖出目录", () => OpenRenders(this, e));
                 Add("退出", Close); break;
             case "Layout":
-                Add("最大化", () => WindowState = WindowState.Maximized);
+                Add("全屏", () => FullWindow(this, e));
                 Add("半屏", () => HalfWindow(this, e));
+                Add("三分之一屏", () => ThirdWindow(this, e));
+                Add("四分之一屏", () => QuarterWindow(this, e));
                 Add("显示素材库目录", () => ToggleFolders(this, e), showFolders);
+                Add("始终置于 DAW 上层", FlipTopmost, library.AlwaysOnTop);
                 Add("恢复默认布局", () => { library.Wide = new(); library.Narrow = new(); stacked = null; ApplyScale(100); SaveLibrary(); });
                 Sep();
                 foreach (int n in new[] { 70, 80, 90, 100, 110, 125 })

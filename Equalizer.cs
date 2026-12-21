@@ -68,6 +68,7 @@ public class EqGraph : FrameworkElement
     int rate = 48000;
     bool low;
     public event Action<bool, double>? Moved;
+    public event Action? Committed;
     public void Display(Equalizer value, int sampleRate)
     {
         eq = value; rate = sampleRate; InvalidateVisual();
@@ -123,7 +124,12 @@ public class EqGraph : FrameworkElement
         CaptureMouse(); MoveCut(x);
     }
     protected override void OnMouseMove(MouseEventArgs e) { if (IsMouseCaptured) MoveCut(e.GetPosition(this).X); }
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) => ReleaseMouseCapture();
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        if (!IsMouseCaptured) return;
+        ReleaseMouseCapture();
+        Committed?.Invoke();
+    }
     void MoveCut(double x)
     {
         double hz = low ? Math.Min(Hz(x), eq.High.Hz / 1.05) : Math.Max(Hz(x), eq.Low.Hz * 1.05);

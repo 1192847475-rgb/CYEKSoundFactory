@@ -31,7 +31,7 @@ public class WaveView : FrameworkElement
     public bool Selected => A > 0 || B < 1;
     public event Action? Changed, Released, DragOut;
     public event Action<double>? Seek;
-    double head = -1, start, span = 1, anchor, downX;
+    double head = -1, start, span = 1, anchor, downX, mark = -1;
     bool export, selecting;
     DrawingGroup? cached;
     Size cachedSize;
@@ -53,6 +53,12 @@ public class WaveView : FrameworkElement
         InvalidateVisual(); Changed?.Invoke();
     }
     public void CursorAt(double p) { if (head != p) { head = p; InvalidateVisual(); } }
+    // White line = recorded playback start (selection anchor), yellow line = playhead.
+    public void ShowCursors(double playhead, double startMark)
+    {
+        if (head == playhead && mark == startMark) return;
+        head = playhead; mark = startMark; InvalidateVisual();
+    }
     double X(double f) => (f - start) * ActualWidth / span;
     double Fraction(double x) => Math.Clamp(start + x / ActualWidth * span, 0, 1);
     protected override void OnRender(DrawingContext dc)
@@ -108,7 +114,9 @@ public class WaveView : FrameworkElement
                 dc.DrawRectangle(Paint.Color(Factory ? "#24FFB365" : "#245CE1C0"), new Pen(accent, 1), new(a, 0, b - a, h - 16));
                 foreach (double p in new[] { a, b }) dc.DrawRectangle(accent, null, new(p - 2, 0, 4, 10));
             }
-            if (head >= 0) dc.DrawLine(new Pen(Paint.White, 1.4), new(X(head), 0), new(X(head), h - 16));
+            if (mark >= 0) dc.DrawLine(new Pen(Paint.White, 1.4), new(X(mark), 0), new(X(mark), h - 16));
+            if (head >= 0 && (mark < 0 || Math.Abs(head - mark) > 1e-6))
+                dc.DrawLine(new Pen(Paint.Color("#FFD54A"), 1.7), new(X(head), 0), new(X(head), h - 16));
         }
         else Paint.Text(dc, this, "选择一个音效以预览", w / 2, h / 2 - 9, Paint.Dim, 13, true);
         dc.Pop();
@@ -165,6 +173,7 @@ public class Dial : FrameworkElement
     public Func<double, string> Format { get; set; } = x => x.ToString("0.00");
     public double Value { get; private set; }
     public event Action? Changed;
+    public event Action? Committed;
     public bool IsPitch { get; set; }
     Point down;
     double initial;
@@ -180,10 +189,15 @@ public class Dial : FrameworkElement
     }
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
-        if (e.ClickCount == 2) { Reset(); Changed?.Invoke(); return; }
+        if (e.ClickCount == 2) { Reset(); Changed?.Invoke(); Committed?.Invoke(); return; }
         down = e.GetPosition(this); initial = Fraction(Value); CaptureMouse();
     }
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) => ReleaseMouseCapture();
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        if (!IsMouseCaptured) return;
+        ReleaseMouseCapture();
+        Committed?.Invoke();
+    }
     protected override void OnMouseMove(MouseEventArgs e)
     {
         if (!IsMouseCaptured) return;
@@ -197,6 +211,7 @@ public class Dial : FrameworkElement
         bool fine = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
         double amount = IsPitch ? (fine ? 1 : 100) / (Max - Min) : (fine ? .002 : .025);
         Adjust(Fraction(Value) + Math.Sign(e.Delta) * amount);
+        Committed?.Invoke();
         e.Handled = true;
     }
     protected override void OnRender(DrawingContext dc)

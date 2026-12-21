@@ -80,14 +80,11 @@ public partial class MainWindow
 
     static string Backup => Path.Combine(Library.Home, "UpdateBackup");
     Session? resume;
-    async Task SaveSession()
+    Session CaptureSession()
     {
-        library.Save();
-        Directory.CreateDirectory(Backup);
-        File.Copy(Path.Combine(Library.Home, "library.json"), Path.Combine(Backup, "library.json"), true);
         var bounds = RestoreBounds;
         var clip = input;
-        var snapshot = new Session
+        return new Session
         {
             Source = (Files.SelectedItem as Entry)?.Path,
             Query = Search.Text,
@@ -115,17 +112,36 @@ public partial class MainWindow
             Maximized = WindowState == WindowState.Maximized,
             Bounds = [bounds.X, bounds.Y, bounds.Width, bounds.Height]
         };
-        await Task.Run(() =>
+    }
+    static void WriteSession(Session snapshot, Clip? clip)
+    {
+        Directory.CreateDirectory(Backup);
+        File.Copy(Path.Combine(Library.Home, "library.json"), Path.Combine(Backup, "library.json"), true);
+        string audio = Path.Combine(Backup, "rack.f32");
+        if (clip != null)
         {
-            string audio = Path.Combine(Backup, "rack.f32");
-            if (clip != null)
-            {
-                using (var file = File.Create(audio + ".tmp")) file.Write(MemoryMarshal.AsBytes(clip.Data.AsSpan()));
-                File.Move(audio + ".tmp", audio, true);
-            }
-            else if (File.Exists(audio)) File.Delete(audio);
-            Library.Store("UpdateBackup/session.json", snapshot);
-        });
+            using (var file = File.Create(audio + ".tmp")) file.Write(MemoryMarshal.AsBytes(clip.Data.AsSpan()));
+            File.Move(audio + ".tmp", audio, true);
+        }
+        else if (File.Exists(audio)) File.Delete(audio);
+        Library.Store("UpdateBackup/session.json", snapshot);
+    }
+    async Task SaveSession()
+    {
+        library.Save();
+        var snapshot = CaptureSession();
+        var clip = input;
+        await Task.Run(() => WriteSession(snapshot, clip));
+    }
+    // Manual exit uses the same snapshot as the updater, so the next launch resumes where you left off.
+    void SaveSessionNow()
+    {
+        try
+        {
+            library.Save();
+            WriteSession(CaptureSession(), input);
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine("保存工作区失败: " + ex.Message); }
     }
     void PrepareResume()
     {
@@ -133,6 +149,7 @@ public partial class MainWindow
         var state = resume = Library.Load<Session>("UpdateBackup/session.json");
         if (!state.Maximized && state.Bounds is [double x, double y, double w, double h] && w > 0 && h > 0)
         {
+            WindowStartupLocation = WindowStartupLocation.Manual;
             WindowState = WindowState.Normal;
             Width = w; Height = h;
             Left = Math.Clamp(x, SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenLeft + Math.Max(0, SystemParameters.VirtualScreenWidth - w));
@@ -159,7 +176,7 @@ public partial class MainWindow
                 file.ReadExactly(MemoryMarshal.AsBytes(samples.AsSpan()));
                 return samples;
             });
-            LoadRack(new Clip(state.Name, data, state.Rate, state.Channels));
+            LoadRackCore(new Clip(state.Name, data, state.Rate, state.Channels), false);
             for (int i = 0; i < Math.Min(knobs.Count, state.Dials.Length); i++) knobs[i].SetValueDirect(state.Dials[i]);
             Reverse.IsChecked = state.Reverse; Norm.IsChecked = state.Normalize; Bypass.IsChecked = state.Bypass;
             LowOn.IsChecked = state.Eq.Low.Enabled; HighOn.IsChecked = state.Eq.High.Enabled;
@@ -170,7 +187,8 @@ public partial class MainWindow
             if (state.Detailed) ShowEq(this, null!);
             Output.SelectRegion(state.Start, state.End);
             FxChange(this, null!); rackActive = state.RackActive;
+            ResetHistory();
         }
-        catch (Exception ex) { MessageBox.Show(this, "加工区恢复失败，备份保留在 " + Backup + "\n" + ex.Message, "更新恢复"); }
+        catch (Exception ex) { MessageBox.Show(this, "加工区恢复失败，备份保留在 " + Backup + "\n" + ex.Message, "工作区恢复"); }
     }
 }

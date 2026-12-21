@@ -13,8 +13,14 @@ public partial class MainWindow : Window
     readonly Library library = Library.Load<Library>("library.json");
     readonly Monitor monitor = new(offline: AppContext.GetData("TestHome") != null);
     readonly DispatcherTimer tick = new() { Interval = TimeSpan.FromMilliseconds(25) };
+    readonly DispatcherTimer searchTimer = new() { Interval = TimeSpan.FromMilliseconds(180) };
     List<Entry> entries = [];
     int minimum, exact;
+    bool silentSearch;
+    CancellationTokenSource loadJob = new();
+    Task<List<(double A, double B)>>? regionJob;
+    Clip? regionJobClip;
+    string? revealPath;
     void InitStarIndex()
     {
         for (int i = 1; i <= 5; i++)
@@ -51,7 +57,7 @@ public partial class MainWindow : Window
         }
         RatingFilter.Content = exact > 0 ? $"★  仅 {exact} 星  ▾" : minimum == 0 ? "☆  全部星级  ▾" : $"★  {minimum} 星及以上  ▾";
     }
-    bool ready, rebuilding;
+    bool ready, rebuilding, revealTreeAfterScan;
     CancellationTokenSource scan = new();
     int loadSequence;
     Point? listOrigin;
@@ -70,20 +76,41 @@ public partial class MainWindow : Window
         };
         Shell.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent, new System.Windows.Controls.Primitives.DragCompletedEventHandler(RememberSplit));
         InitStarIndex();
+        InitFolderTools();
         InitRack();
+        InitMetadata();
+        searchTimer.Tick += (_, _) => { searchTimer.Stop(); Filter(); };
+        Search.LostKeyboardFocus += (_, _) =>
+        {
+            if (searchTimer.IsEnabled) { searchTimer.Stop(); Filter(); }
+        };
         ApplyScale(library.UiPercent);
         Volume.Value = library.MonitorDb;
         RackVolume.Value = library.RackDb;
         Auto.IsChecked = library.Auto;
+        Topmost = library.AlwaysOnTop;
         ready = true;
         VolumeChanged(this, null!);
-        tick.Tick += (_, _) => UpdateTransport();
+        ResetHistory();
+        int topTick = 0;
+        tick.Tick += (_, _) =>
+        {
+            UpdateTransport();
+            if ((++topTick & 7) == 0)
+            {
+                SyncTopmost();
+                PollFocusIsolation();
+            }
+        };
         tick.Start();
+        Activated += WindowActivatedHook;
+        Deactivated += WindowDeactivatedHook;
         Loaded += async (_, _) =>
         {
+            SyncTopmost();
             var args = Environment.GetCommandLineArgs().Skip(1).Where(Directory.Exists).ToList();
             foreach (var path in args) AddRoot(path);
-            if (Environment.GetCommandLineArgs().Contains("--resume")) PrepareResume();
+            PrepareResume();
             if (AppContext.GetData("TestHome") == null && !library.HideNotes) ShowNotes();
             await Rescan();
             await RestoreSession();
@@ -91,7 +118,8 @@ public partial class MainWindow : Window
         };
         Closing += (_, _) =>
         {
-            tick.Stop(); scan.Cancel(); previewJob.Cancel(); rackJob.Cancel(); loadSequence++;
+            tick.Stop(); searchTimer.Stop(); scan.Cancel(); previewJob.Cancel(); rackJob.Cancel(); loadJob.Cancel(); dropJob.Cancel(); loadSequence++;
+            SaveSessionNow();
             monitor.Dispose(); SaveLibrary();
         };
     }
@@ -108,10 +136,21 @@ public partial class MainWindow : Window
         catch (Exception ex) { Status.Text = ex.Message; }
     }
     void Help(object sender, RoutedEventArgs e) => MessageBox.Show(this,
-        "添加或拖入文件夹，递归索引。右键根文件夹可移出素材库。\nCtrl+F 搜索路径，0–5 评分，F5 刷新，↑ ↓ 换样本。\n\n" +
-        "两区分别控制监听、循环和位置。播放时另一边自动暂停。\n空格播放或暂停，Esc 停止两边。点击波形定位，滚轮缩放。\nP / N 选择上一段或下一段有声片段。\n拖动框选，拖边界微调，Shift 重新框选，右键恢复全段。\n从预览区右上角拖出 WAV 到 DAW 或加工区，也可按 Enter 载入。\n\n" +
-        "R 切换加工区反转，再按一次恢复。\n上下拖动数值和旋钮，Shift 慢调，双击复位。\n调整音高和速率会写入样本，监听音量只影响试听。\n裁剪会将当前选区的效果固化为新输入，原文件不变。\n\n" +
-        "按住拖出按钮投放 WAV，单击可另存。拖出文件会保留在\n" + Library.Renders + "\nDAW 工程可能引用这些文件，请勿直接清空。",
+        "添加或拖入文件夹，递归扫描；左侧文件夹树默认折叠，点击文件夹后在右侧列表顶部显示其子文件夹，\n" +
+        "双击子文件夹（或选中后按 Enter）进入下一层，列表只显示当前层的音效。\n" +
+        "列表上方位置栏旁的「上一级」按钮单击返回父文件夹（顶层返回全部音效），也可按 Backspace 或 Alt+↑。\n" +
+        "在右侧进入子文件夹不会展开或改变左侧文件夹树；点击左侧文件夹才在右侧切换到该目录。\n" +
+        "启动恢复或导入文件夹时，左侧树会展开并选中当前浏览的文件夹（文件夹本身保持折叠）。\n" +
+        "文件夹区右键可新建分类文件夹；重命名 F2（真实文件夹仅改显示别名，不改磁盘）；拖拽文件夹可归类整理。\n" +
+        "右侧列表的文件夹行和音效右键均可加入快速访问或定位文件夹：「定位到文件夹」用文件资源管理器打开所在文件夹（音效会选中该文件，虚拟分类文件夹无磁盘目录）；\n" +
+        "快速访问以文件夹为主，单击快捷方式在列表中定位并在左侧树选中，右键快捷方式可用资源管理器打开；快速访问面板位于星级索引上方，可展开收纳。\n" +
+        "Ctrl+F 搜索文件名、路径、标签或备注，0–5 评分，F5 刷新，↑ ↓ 换样本。\n点击行首心形收藏；按 T 或右键编辑标签与备注；顶部「♥ 收藏」只看收藏。\n「通道」列显示声道数，列表波形按声道上下排列。\n\n" +
+        "两区分别控制监听、循环和位置。播放时另一边自动暂停；切换到其他软件时自动暂停。\n" +
+        "点击波形定位并从此处试听，记作播放起点（白线）；黄线表示当前播放位置。滚轮缩放。\nSpace 播放 / 停止（停止后回到起点），K 暂停 / 继续，Esc 停止两边。\nP / N 选择上一段或下一段有声片段。\n拖动框选，拖边界微调，Shift 重新框选，右键恢复全段。\n从预览区右上角拖出 WAV 到 DAW 或加工区，也可按 Enter 载入。\n\n" +
+        "R 切换加工区反转，再按一次恢复。Ctrl+Z 撤销，Ctrl+Y 重做。\n上下拖动数值和旋钮，Shift 慢调，双击复位。\n调整音高和速率会写入样本，监听音量只影响试听。\n裁剪会将当前选区的效果固化为新输入，原文件不变，可撤销。\n\n" +
+        "「布局」提供全屏、半屏、三分之一屏、四分之一屏预设，自动匹配界面缩放；\n「始终置于 DAW 上层」默认开启，其他应用全屏时自动让出。\n标题栏「半屏」单击停靠左侧，按住 Shift 单击停靠右侧。\n\n" +
+        "按住拖出按钮投放 WAV，单击可另存。拖出文件会保留在\n" + Library.Renders + "\nDAW 工程可能引用这些文件，请勿直接清空。\n\n" +
+        "退出时会保存当前工作区（加工输入、参数与选区），下次启动自动恢复。",
         "CYEKSoundFactory   /   操作指南");
     void VolumeChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
@@ -131,7 +170,7 @@ public partial class MainWindow : Window
     {
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         if (!library.Roots.Contains(full, StringComparer.OrdinalIgnoreCase)) library.Roots.Add(full);
-        library.LastFolder = full;
+        library.LastFolder = Library.RealFolderKey(full);
     }
     async void AddFolder(object sender, RoutedEventArgs e)
     {
@@ -144,6 +183,8 @@ public partial class MainWindow : Window
     {
         scan.Cancel(); scan = new();
         var token = scan.Token;
+        bool revealSaved = Folders.Items.Count == 0 || revealTreeAfterScan;
+        revealTreeAfterScan = false;
         var task = BeginBusy("正在查找音效文件", "正在读取文件夹…", true);
         SaveLibrary();
         try
@@ -159,8 +200,20 @@ public partial class MainWindow : Window
             var data = await Task.Run(() => Library.Scan(roots, progress, token), token);
             if (token.IsCancellationRequested) return;
             entries = data.Items;
-            foreach (var item in entries) item.Rating = library.Ratings.GetValueOrDefault(item.Path);
-            BuildTree();
+            knownFolders.Clear();
+            knownPaths.Clear();
+            foreach (var item in entries)
+            {
+                item.Rating = library.Ratings.GetValueOrDefault(item.Path);
+                item.Favorite = library.Favorites.Contains(item.Path);
+                item.Tags = library.Tags.GetValueOrDefault(item.Path) ?? [];
+                item.Note = library.Notes.GetValueOrDefault(item.Path);
+                item.Peaks = PeakCache.Get(item.Path, item.Modified, item.Bytes, item.Channels);
+                knownFolders.Add(item.Folder);
+                knownPaths.Add(item.Path);
+            }
+            if (revealSaved) BuildTreeForSavedFolder(); else BuildTree();
+            BuildQuickAccess();
             RefreshIndex();
             Filter();
             Status.Text = $"素材库   {entries.Count:N0} 个音效" + (data.Failed > 0 ? $"    ·    跳过 {data.Failed} 个不可读项目" : "");
@@ -169,94 +222,22 @@ public partial class MainWindow : Window
         catch (Exception ex) { Status.Text = ex.Message; }
         finally { EndBusy(task); }
     }
-    void BuildTree()
-    {
-        rebuilding = true;
-        Folders.Items.Clear();
-        TotalFiles.Text = entries.Count.ToString("N0");
-        TreeViewItem? chosen = null;
-        foreach (var root in library.Roots)
-        {
-            var nodes = new Dictionary<string, TreeViewItem>(StringComparer.OrdinalIgnoreCase);
-            TreeViewItem Add(string path)
-            {
-                if (nodes.TryGetValue(path, out var old)) return old;
-                var name = Path.GetFileName(path);
-                var label = new StackPanel { Orientation = Orientation.Horizontal };
-                label.Children.Add(new TextBlock { Text = "\uE838", FontFamily = new FontFamily("Segoe MDL2 Assets"), Foreground = Paint.Dim, Margin = new Thickness(0, 0, 7, 0) });
-                label.Children.Add(new TextBlock { Text = name == "" ? path : name, MaxWidth = 330 });
-                var node = new TreeViewItem { Tag = path, Header = label, ToolTip = path, IsExpanded = path == root };
-                nodes.Add(path, node);
-                if (path == root)
-                {
-                    Folders.Items.Add(node);
-                    var remove = new MenuItem { Header = "移出素材库（保留文件）" };
-                    remove.Click += async (_, _) => { library.Roots.Remove(path); library.LastFolder = null; await Rescan(); };
-                    node.ContextMenu = new ContextMenu { Items = { remove } };
-                }
-                else
-                {
-                    Add(Path.GetDirectoryName(path)!).Items.Add(node);
-                }
-                if (path == library.LastFolder) chosen = node;
-                return node;
-            }
-            Add(root);
-            var prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
-            foreach (var folder in entries.Select(x => x.Folder).Distinct().OrderBy(x => x))
-                if (folder.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) Add(folder);
-        }
-        if (chosen == null) library.LastFolder = null;
-        else
-        {
-            for (var p = chosen.Parent as TreeViewItem; p != null; p = p.Parent as TreeViewItem) p.IsExpanded = true;
-            chosen.IsSelected = true;
-        }
-        rebuilding = false;
-    }
-    void FolderChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
-    {
-        if (rebuilding || e.NewValue is not TreeViewItem node) return;
-        if (exact != 0) { exact = 0; RefreshIndex(); }
-        library.LastFolder = (string)node.Tag; Filter();
-    }
-    void ShowAll(object sender, RoutedEventArgs e)
-    {
-        if (Folders.SelectedItem is TreeViewItem node) node.IsSelected = false;
-        library.LastFolder = null; SetMinimum(0);
-    }
-    void EmptyClick(object sender, RoutedEventArgs e)
-    {
-        if (entries.Count == 0) AddFolder(sender, e);
-        else { Search.Clear(); SetMinimum(0); ShowAll(sender, e); }
-    }
     void ClearSearch(object sender, RoutedEventArgs e) { Search.Clear(); Files.Focus(); }
     void SearchChanged(object sender, TextChangedEventArgs e)
     {
         if (!ready) return;
         Hint.Visibility = Search.Text.Length > 0 ? Visibility.Hidden : Visibility.Visible;
-        Filter();
-    }
-    void Filter()
-    {
-        var folder = library.LastFolder;
-        var prefix = folder == null ? "" : Path.EndsInDirectorySeparator(folder) ? folder : folder + Path.DirectorySeparatorChar;
-        var tokens = Search.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var items = entries.Where(x => (exact > 0 ? x.Rating == exact : x.Rating >= minimum) && x.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-            && tokens.All(t => x.Path.Contains(t, StringComparison.OrdinalIgnoreCase))).ToList();
-        var last = resume?.Source ?? (Files.SelectedItem as Entry)?.Path;
-        Files.ItemsSource = items;
-        Location.Text = $"{(folder == null ? "全部音效" : Path.GetFileName(folder))}    /    {items.Count:N0}";
-        Location.ToolTip = folder;
-        NoFiles.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyText.Text = entries.Count == 0 ? "拖入音效文件夹，开始建立素材库" : "没有匹配的音效";
-        EmptyAction.Content = entries.Count == 0 ? "添加文件夹" : "清除筛选";
-        if (items.Count > 0)
+        if (silentSearch) return;
+        if (Search.IsKeyboardFocusWithin)
         {
-            Files.SelectedItem = items.FirstOrDefault(x => x.Path == last) ?? items[0];
-            Files.ScrollIntoView(Files.SelectedItem);
+            searchTimer.Stop();
+            searchTimer.Start();
         }
-        else ClearPreview();
+        else
+        {
+            searchTimer.Stop();
+            Filter();
+        }
     }
     void SetMinimum(int n)
     {
@@ -286,7 +267,8 @@ public partial class MainWindow : Window
     void ClearPreview()
     {
         loadSequence++;
-        monitor.Stop(false);
+        loadJob.Cancel(); loadJob = new();
+        monitor.Clear(false);
         previewJob.Cancel(); source = audition = indexed = null;
         Preview.Set(null); DragClip.IsEnabled = false;
         ClipName.Text = Metadata.Text = Range.Text = "";
@@ -297,15 +279,16 @@ public partial class MainWindow : Window
         ClearPreview();
         int seq = loadSequence;
         if (Files.SelectedItem is not Entry entry) return;
+        var token = loadJob.Token;
         bool playOnSelect = library.Auto && !Busy.IsVisible && !Search.IsKeyboardFocusWithin && !monitor.IsPlaying(true);
-        ClipName.Text = entry.Name; ClipName.ToolTip = $"{entry.Path}\n{entry.SampleRate}  ·  {entry.Depth}  ·  {entry.Layout}";
+        ClipName.Text = entry.FileName; ClipName.ToolTip = $"{entry.Path}\n{entry.SampleRate}  ·  {entry.Depth}  ·  {entry.Layout}";
         rackActive = false;
         try
         {
-            await Task.Delay(30);
+            await Task.Delay(30, token);
             if (seq != loadSequence) return;
-            var clip = await ReadAudio(entry.Path, () => seq == loadSequence);
-            if (seq != loadSequence) return;
+            var clip = await ReadAudio(entry.Path, token, () => seq == loadSequence);
+            if (seq != loadSequence || token.IsCancellationRequested) return;
             source = clip;
             Preview.Set(clip);
             var saved = resume;
@@ -315,6 +298,7 @@ public partial class MainWindow : Window
             Status.Text = entry.Path;
             await RenderPreview(saved == null && playOnSelect && library.Auto && !monitor.IsPlaying(true));
         }
+        catch (OperationCanceledException) { }
         catch (Exception ex) { if (seq == loadSequence) Status.Text = ex.Message; }
     }
     static T? ParentOf<T>(object source) where T : DependencyObject
@@ -325,7 +309,7 @@ public partial class MainWindow : Window
     void ListDown(object sender, MouseButtonEventArgs e)
     {
         var row = ParentOf<DataGridRow>(e.OriginalSource);
-        listOrigin = row != null && ParentOf<Stars>(e.OriginalSource) == null ? e.GetPosition(Files) : null;
+        listOrigin = row != null && row.Item is Entry && ParentOf<Stars>(e.OriginalSource) == null && ParentOf<Heart>(e.OriginalSource) == null ? e.GetPosition(Files) : null;
         if (listOrigin != null && row!.IsSelected && library.Auto && !monitor.IsPlaying(true) && e.ClickCount == 1) Play(false);
         rackActive = false;
     }
@@ -337,13 +321,17 @@ public partial class MainWindow : Window
     }
     void ListPlay(object sender, MouseButtonEventArgs e)
     {
-        if (ParentOf<DataGridRow>(e.OriginalSource) != null && ParentOf<Stars>(e.OriginalSource) == null) Play(false);
+        var row = ParentOf<DataGridRow>(e.OriginalSource);
+        if (row == null) return;
+        if (row.Item is FolderRow folder) { e.Handled = true; EnterFolder(folder.Key); return; }
+        if (ParentOf<Stars>(e.OriginalSource) == null && ParentOf<Heart>(e.OriginalSource) == null) Play(false);
     }
     static string[] DropFolders(IDataObject data) =>
         data.GetData(DataFormats.FileDrop) is string[] files
             ? files.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [];
     void FolderOver(object sender, DragEventArgs e)
     {
+        if (e.Data.GetDataPresent(FolderFormat)) return;
         bool accepted = !Busy.IsVisible && DropFolders(e.Data).Length > 0;
         FolderHint.Visibility = accepted ? Visibility.Visible : Visibility.Collapsed;
         e.Effects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
@@ -361,10 +349,12 @@ public partial class MainWindow : Window
         ready = true;
         exact = 0; minimum = 0;
         RatingFilter.Content = "☆  全部星级  ▾";
+        revealTreeAfterScan = true;
         await Rescan();
     }
     async void ExternalDrop(object sender, DragEventArgs e)
     {
+        if (e.Data.GetDataPresent(FolderFormat)) return;
         FolderHint.Visibility = Visibility.Collapsed;
         e.Handled = true;
         if (Busy.IsVisible) return;
@@ -380,7 +370,12 @@ public partial class MainWindow : Window
         if (source is not { } clip) return;
         if (indexed != clip)
         {
-            var found = await Task.Run(clip.Regions);
+            if (!ReferenceEquals(regionJobClip, clip) || regionJob == null)
+            {
+                regionJobClip = clip;
+                regionJob = Task.Run(clip.Regions);
+            }
+            var found = await regionJob;
             if (source != clip) return;
             indexed = clip;
             regions = found;
@@ -404,16 +399,27 @@ public partial class MainWindow : Window
         {
             if (e.Key is Key.Escape or Key.Enter) { Files.Focus(); } else return;
         }
+        else if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control) UndoRack();
+        else if (e.Key == Key.Y && Keyboard.Modifiers == ModifierKeys.Control) RedoRack();
+        else if (e.Key == Key.Z && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)) RedoRack();
+        else if (e.Key == Key.T && Files.SelectedItem is Entry tagTarget) EditMetadata(tagTarget);
+        else if (e.Key == Key.F2 && Folders.SelectedItem is TreeViewItem renameNode) BeginRename(renameNode);
         else if (e.Key == Key.R && input != null)
         {
             Reverse.IsChecked = Reverse.IsChecked != true;
             ReverseChange(this, e);
         }
         else if (e.Key is Key.N or Key.P) JumpRegion(e.Key == Key.N);
+        else if (e.Key is Key.K or Key.Pause or Key.MediaPlayPause) Toggle(rackActive);
         else if (e.Key == Key.F1) Help(this, e);
         else if (e.Key == Key.F5) Refresh(this, e);
         else if (e.Key == Key.Escape) Stop(this, e);
-        else if (e.Key == Key.Space) Toggle(rackActive);
+        else if (e.Key == Key.Space) ToggleStop(rackActive);
+        else if (e.Key == Key.Enter && Files.SelectedItem is FolderRow folderRow) EnterFolder(folderRow.Key);
+        else if (e.Key == Key.Back && Keyboard.FocusedElement is not TextBox) GoUp();
+        else if (((e.Key == Key.Up && Keyboard.Modifiers == ModifierKeys.Alt) ||
+            (e.Key == Key.System && e.SystemKey == Key.Up && (Keyboard.Modifiers & ModifierKeys.Alt) != 0)) &&
+            Keyboard.FocusedElement is not TextBox) GoUp();
         else if (e.Key == Key.Enter) SendClick(this, e);
         else if (e.Key >= Key.D0 && e.Key <= Key.D5 && Files.SelectedItem is Entry item) Rate(item, e.Key - Key.D0);
         else if (e.Key is Key.Up or Key.Down && Files.Items.Count > 0)

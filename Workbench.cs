@@ -7,7 +7,8 @@ namespace CYEKSoundFactory;
 public partial class MainWindow
 {
     Clip? source, audition, input, result;
-    CancellationTokenSource previewJob = new(), rackJob = new();
+    CancellationTokenSource previewJob = new(), rackJob = new(), dropJob = new();
+    static readonly SemaphoreSlim DecodeGate = new(1, 1);
     readonly List<Dial> knobs = [];
     int outputRate, dropId;
     bool rackActive;
@@ -41,7 +42,7 @@ public partial class MainWindow
                 Tint = panel == FilterDials ? "#71D6DD" : panel == TimeDials ? "#FFB365" : "#B5A2FF",
                 ToolTip = label + "  ·  上下拖动或滚轮调节，Shift 微调，双击复位"
             };
-            dial.Reset(); dial.Changed += () => FxChange(this, null!);
+            dial.Reset(); dial.Changed += () => FxChange(this, null!); dial.Committed += CommitRack;
             panel.Children.Add(dial); knobs.Add(dial);
         }
         Add(TimeDials, "音高", -octave, octave, 0, 1, Cents);
@@ -89,7 +90,7 @@ public partial class MainWindow
             audition = next;
             DragClip.IsEnabled = true;
             if (auto && !monitor.IsPlaying(true)) Play(false);
-            else if (monitor.IsPlaying(false)) Play(false, monitor.Position(false));
+            else if (monitor.IsPlaying(false)) Play(false, monitor.Position(false), keepAnchor: true);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { Status.Text = ex.Message; }
@@ -111,8 +112,8 @@ public partial class MainWindow
         Meters.Display(monitor.Levels);
         PreviewPlay.Content = monitor.IsPlaying(false) ? "\uE769" : "\uE768";
         RackPlay.Content = monitor.IsPlaying(true) ? "\uE769" : "\uE768";
-        Preview.CursorAt(monitor.Position(false) ?? -1);
-        Output.CursorAt(monitor.Position(true) ?? -1);
+        Preview.ShowCursors(monitor.Position(false) ?? -1, monitor.Anchor(false) ?? -1);
+        Output.ShowCursors(monitor.Position(true) ?? -1, monitor.Anchor(true) ?? -1);
     }
     void Stop(object sender, RoutedEventArgs e)
     {
@@ -121,20 +122,29 @@ public partial class MainWindow
     }
     void PlayPreview(object sender, RoutedEventArgs e) => Toggle(false);
     void PlayRack(object sender, RoutedEventArgs e) => Toggle(true);
+    // Play / pause button and the pause key: freezes at the current playhead and
+    // resumes from there, leaving the recorded start position untouched.
     void Toggle(bool rack)
     {
         rackActive = rack;
         if (monitor.IsPlaying(rack)) monitor.Pause(rack);
-        else Play(rack, monitor.Position(rack));
+        else Play(rack, monitor.Position(rack), keepAnchor: true);
     }
-    void Play(bool rack, double? seek = null)
+    // Space: play from the recorded start position, or stop back to it.
+    void ToggleStop(bool rack)
+    {
+        rackActive = rack;
+        if (monitor.IsPlaying(rack) || monitor.IsPaused(rack)) monitor.Stop(rack);
+        else Play(rack, monitor.Position(rack), keepAnchor: true);
+    }
+    void Play(bool rack, double? seek = null, bool keepAnchor = false)
     {
         var wave = rack ? Output : Preview;
         var clip = rack ? result : audition;
         if (clip == null) return;
         if (seek is double f && (f < wave.A || f >= wave.B)) seek = wave.A;
         rackActive = rack;
-        try { monitor.Start(clip, rack, (rack ? RackLoop : PreviewLoop).IsChecked == true, wave.A, wave.B, seek); }
+        try { monitor.Start(clip, rack, (rack ? RackLoop : PreviewLoop).IsChecked == true, wave.A, wave.B, seek, keepAnchor); }
         catch (Exception ex) { Status.Text = "音频设备无法播放  " + ex.Message; }
     }
     Clip? Pick(bool rack)
@@ -149,21 +159,33 @@ public partial class MainWindow
     }
     void LoadRack(Clip clip)
     {
+        LoadRackCore(clip);
+        CommitRack();
+    }
+    void LoadRackCore(Clip clip, bool render = true)
+    {
         dropId++;
+        dropJob.Cancel(); dropJob = new();
         rackJob.Cancel();
-        monitor.Stop(true); input = clip; result = null;
+        monitor.Clear(true); input = clip; result = null;
         DropZone.Visibility = Visibility.Collapsed;
         RackTools.Visibility = RackBody.Visibility = Visibility.Visible;
         RackTitle.Text = clip.Name; RackTitle.ToolTip = clip.Name;
         Output.Set(null);
-        ResetRack(this, null!);
+        ResetRackCore();
+        if (render) FxChange(this, null!);
     }
     void ClearRack(object sender, RoutedEventArgs e)
     {
-        dropId++; rackJob.Cancel();
-        monitor.Stop(true);
+        ClearRackCore();
+        CommitRack();
+    }
+    void ClearRackCore()
+    {
+        dropId++; dropJob.Cancel(); dropJob = new(); rackJob.Cancel();
+        monitor.Clear(true);
         input = result = null; Output.Set(null);
-        if (EqPanel.IsVisible) ShowEq(this, e);
+        if (EqPanel.IsVisible) ShowEq(this, null!);
         foreach (var d in knobs) d.Reset();
         Reverse.IsChecked = Norm.IsChecked = Bypass.IsChecked = RackLoop.IsChecked = false;
         monitor[true].Loop = false;
@@ -177,10 +199,16 @@ public partial class MainWindow
     }
     void ResetRack(object sender, RoutedEventArgs e)
     {
+        ResetRackCore();
+        FxChange(this, e);
+        CommitRack();
+    }
+    void ResetRackCore()
+    {
         foreach (var d in knobs) d.Reset();
         Reverse.IsChecked = Norm.IsChecked = Bypass.IsChecked = false;
         ResetEq(); outputRate = 0; OutputHz.Content = "原采样率  ▾";
-        Output.Reset(); FxChange(this, e);
+        Output.Reset();
     }
     void ReverseChange(object sender, RoutedEventArgs e)
     {
@@ -188,7 +216,10 @@ public partial class MainWindow
         // Mirroring the range keeps a highlighted hit selected after reversal.
         if (Output.Selected) Output.SelectRegion(1 - Output.B, 1 - Output.A);
         FxChange(sender, e);
+        CommitRack();
     }
+    void NormChange(object sender, RoutedEventArgs e) { FxChange(sender, e); CommitRack(); }
+    void BypassChange(object sender, RoutedEventArgs e) { FxChange(sender, e); CommitRack(); }
     void RateClick(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu { PlacementTarget = OutputHz };
@@ -196,7 +227,7 @@ public partial class MainWindow
         {
             string text = hz == 0 ? "原采样率" : $"{hz / 1000d:0.##} kHz";
             var m = new MenuItem { Header = text, IsChecked = hz == outputRate };
-            m.Click += (_, _) => { outputRate = hz; OutputHz.Content = text + "  ▾"; FxChange(sender, e); };
+            m.Click += (_, _) => { outputRate = hz; OutputHz.Content = text + "  ▾"; FxChange(sender, e); CommitRack(); };
             menu.Items.Add(m);
         }
         menu.IsOpen = true;
@@ -240,7 +271,7 @@ public partial class MainWindow
             DragRack.IsEnabled = job == revision; Trim.IsEnabled = job == revision && Output.Selected;
             if (monitor.IsPlaying(true))
             {
-                monitor.Start(next, true, RackLoop.IsChecked == true, Output.A, Output.B, monitor.Position(true));
+                monitor.Start(next, true, RackLoop.IsChecked == true, Output.A, Output.B, monitor.Position(true), keepAnchor: true);
             }
         }
         catch (OperationCanceledException) { }
@@ -312,11 +343,13 @@ public partial class MainWindow
         e.Handled = true;
         if (dragged != null) { LoadRack(dragged); return; }
         int seq = ++dropId;
+        dropJob.Cancel(); dropJob = new(); var token = dropJob.Token;
         try
         {
-            var loaded = await ReadAudio(path, () => seq == dropId);
-            if (seq == dropId) LoadRack(loaded);
+            var loaded = await ReadAudio(path, token, () => seq == dropId);
+            if (seq == dropId && !token.IsCancellationRequested) LoadRack(loaded);
         }
-        catch (Exception ex) { Status.Text = ex.Message; }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { if (seq == dropId) Status.Text = ex.Message; }
     }
 }

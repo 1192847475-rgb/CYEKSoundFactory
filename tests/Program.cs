@@ -4,6 +4,7 @@ using System.Runtime.InteropServices.ComTypes;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using CYEKSoundFactory;
@@ -13,6 +14,7 @@ class Checks
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     static extern uint DragQueryFile(IntPtr drop, uint index, StringBuilder path, uint size);
     [DllImport("ole32.dll")] static extern void ReleaseStgMedium(ref STGMEDIUM medium);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string? className, string? windowName);
     static string ShellPath(DataObject data)
     {
         var fmt = new FORMATETC { cfFormat = 15, dwAspect = DVASPECT.DVASPECT_CONTENT, lindex = -1, tymed = TYMED.TYMED_HGLOBAL };
@@ -139,6 +141,105 @@ class Checks
                 bus.Read(read, 0, 12);
                 Check(read.All(x => x == 0), $"rack={rack} disabling loop at boundary stops");
             }
+            Check(CYEKSoundFactory.Monitor.OutputLatencyMs >= 120 && CYEKSoundFactory.Monitor.OutputBuffers >= 3 &&
+                CYEKSoundFactory.Monitor.OutputLatencyMs / CYEKSoundFactory.Monitor.OutputBuffers >= 30,
+                "audio output buffers exceed the Windows timer quantum");
+            using (var bus = new CYEKSoundFactory.Monitor(offline: true))
+            {
+                const int frames = 1000;
+                var ramp = new Clip("Ramp", Enumerable.Range(0, frames).Select(i => i * .001f).ToArray(), 48000, 1);
+                bus[false].Volume = 1;
+                bus.Start(ramp, false, false, 0, 1);
+                var left = new List<float>();
+                foreach (int chunk in new[] { 7, 13, 24, 6, 42, 18, 300, 590, 12 })
+                {
+                    var buffer = new float[chunk * 2];
+                    bus.Read(buffer, 0, buffer.Length);
+                    for (int i = 0; i < buffer.Length; i += 2)
+                    {
+                        left.Add(buffer[i]);
+                        if (buffer[i] != buffer[i + 1]) throw new Exception("mono channel mismatch");
+                    }
+                }
+                Check(left.Count == frames + 12 && left.Take(frames).SequenceEqual(ramp.Data),
+                    "playback stays sample-continuous across uneven callback chunks");
+                Check(left.Skip(frames).All(x => x == 0), "playback stops cleanly after the selection");
+            }
+            using (var bus = new CYEKSoundFactory.Monitor(offline: true))
+            {
+                var ramp = new Clip("Cursor", Enumerable.Range(0, 100).Select(i => i * .01f).ToArray(), 48000, 1);
+                var read = new float[20];
+                bus[false].Volume = 1;
+                bus.Start(ramp, false, false, 0, 1, .25);
+                bus.Read(read, 0, read.Length);
+                Check(bus.IsPlaying(false) && bus.Position(false) is > .30 and < .36, "click records the playback start and advances from it");
+                bus.Pause(false);
+                var frozen = bus.Position(false);
+                bus.Read(read, 0, read.Length);
+                Check(bus.IsPaused(false) && !bus.IsPlaying(false) && bus.Position(false) == frozen, "pause freezes playback in place");
+                bus.Stop(false);
+                Check(!bus.IsPaused(false) && Math.Abs(bus.Position(false)!.Value - .25) < .0001, "stop returns the cursor to the recorded start");
+                bus.Start(ramp, false, false, 0, 1, bus.Position(false), keepAnchor: true);
+                bus.Read(read, 0, 2);
+                Check(bus.IsPlaying(false) && Math.Abs(read[0] - .25f) < .011f, "space replays from the recorded start position");
+                bus.Read(read, 0, 20);
+                bus.Pause(false);
+                var paused = bus.Position(false);
+                bus.Start(ramp, false, false, 0, 1, paused, keepAnchor: true);
+                bus.Read(read, 0, 2);
+                Check(bus.IsPlaying(false) && read[0] > .3f, "pause resumes from the frozen position instead of the start");
+                bus.Stop(false);
+                Check(Math.Abs(bus.Position(false)!.Value - .25) < .0001, "stopping after a resume still returns to the recorded start");
+                bus.Start(ramp, false, false, 0, 1, .8);
+                bus.SelectionChanged(false, .25, .75);
+                bus.Stop(false);
+                Check(Math.Abs(bus.Position(false)!.Value - .25) < .0001, "selection change clamps the recorded start into the new range");
+                bus.Clear(false);
+                Check(bus.Position(false) == null && !bus.IsPlaying(false) && !bus.IsPaused(false), "clearing a deck drops the recorded position");
+                bus.Start(ramp, false, false, 0, 1, .25);
+                bus.Read(read, 0, 20);
+                var interrupted = bus.Position(false);
+                bus.Start(ramp, true, false, 0, 1, .6);
+                Check(!bus.IsPlaying(false) && bus.IsPaused(false) && bus.Position(false) == interrupted,
+                    "starting the other deck freezes this one as paused");
+                bus.Read(read, 0, 20);
+                bus.Stop(true);
+                Check(Math.Abs(bus.Position(true)!.Value - .6) < .0001, "rack stop also returns to its recorded start");
+                Check(bus.IsPaused(false) && Math.Abs(bus.Position(false)!.Value - interrupted!.Value) < 1e-9,
+                    "stopping the rack keeps the frozen preview position");
+            }
+            var monitorRect = new WindowLayer.WindowRect(0, 0, 2560, 1440);
+            Check(WindowLayer.CoversMonitor(new(0, 0, 2560, 1440), monitorRect) &&
+                !WindowLayer.CoversMonitor(new(0, 0, 2560, 1400), monitorRect) &&
+                !WindowLayer.CoversMonitor(new(0, 0, 1707, 1440), monitorRect), "full-monitor coverage distinguishes fullscreen apps");
+            Check(WindowLayer.IsExternalFullscreen("Chrome_WidgetWin_1", false, new(0, 0, 2560, 1440), monitorRect) &&
+                !WindowLayer.IsExternalFullscreen("Chrome_WidgetWin_1", true, new(0, 0, 2560, 1440), monitorRect) &&
+                !WindowLayer.IsExternalFullscreen("Progman", false, new(0, 0, 2560, 1440), monitorRect) &&
+                !WindowLayer.IsExternalFullscreen("Chrome_WidgetWin_1", false, new(0, 40, 2560, 1440), monitorRect),
+                "only other apps covering the monitor block always-on-top");
+            Check(MainWindow.PresetPercent(2560) == 100 && MainWindow.PresetPercent(1280) == 100 &&
+                MainWindow.PresetPercent(853) == 90 && MainWindow.PresetPercent(640) == 70,
+                "window presets choose a fitting interface scale");
+            Check(new Library().AlwaysOnTop, "always-on-top is enabled by default");
+            var trayWindow = FindWindow("Shell_TrayWnd", null);
+            Check(trayWindow != IntPtr.Zero && WindowLayer.IsForeignWindow(trayWindow, IntPtr.Zero, Environment.ProcessId) &&
+                !WindowLayer.IsForeignWindow(trayWindow, trayWindow, Environment.ProcessId) &&
+                !WindowLayer.IsForeignWindow(IntPtr.Zero, IntPtr.Zero, Environment.ProcessId),
+                "foreign-window check separates other applications from our own windows");
+            Check(Library.NormalizeFolderKey(@"C:\SFX") == @"r:C:\SFX" && Library.NormalizeFolderKey("v:abc") == "v:abc" &&
+                Library.NormalizeFolderKey(null) == null, "folder keys migrate plain paths and keep virtual folder keys");
+            using (var canceled = new CancellationTokenSource())
+            {
+                canceled.Cancel();
+                bool decodeStopped = false, peaksStopped = false;
+                try { SoundFile.Read(Path.Combine(home, "测试样本.wav"), null, canceled.Token); } catch (OperationCanceledException) { decodeStopped = true; }
+                try { SoundFile.Peaks(Path.Combine(home, "测试样本.wav"), PeakCache.Bins, canceled.Token); } catch (OperationCanceledException) { peaksStopped = true; }
+                Check(decodeStopped && peaksStopped, "cancelled decode and waveform work stops before reading");
+            }
+            var topLib = new Library { AlwaysOnTop = false };
+            Library.Store("topmost-test.json", topLib);
+            Check(!Library.Load<Library>("topmost-test.json").AlwaysOnTop && Library.Load<Library>("library.json").AlwaysOnTop,
+                "always-on-top preference persists and defaults on for older libraries");
             var meter = new LevelMeter();
             for (int i = 0; i < 48000; i++)
             {
@@ -149,7 +250,83 @@ class Checks
             Check(Math.Abs(level.Lufs + 20) < .08 && Math.Abs(level.Peak + 20) < .01, $"K weighted LUFS-M {level.Lufs:F3}, dBFS {level.Peak:F3}");
             for (int i = 0; i < 24000; i++) meter.Add(0, 0);
             Check(double.IsNegativeInfinity(meter.Read().Lufs), "meter silence");
-            Check(Updates.Order("v0.1beta") < Updates.Order("v0.1beta2") && Updates.Order("v0.1beta2") < Updates.Order("v0.1") && Updates.Order("v0.1") < Updates.Order("v0.2beta"), "release version ordering");
+            var peaksFile = Path.Combine(home, "峰值样本.wav");
+            SoundFile.Write(peaksFile, input);
+            var peakInfo = new FileInfo(peaksFile);
+            var rawPeaks = SoundFile.Peaks(peaksFile, PeakCache.Bins);
+            Check(rawPeaks.Length == PeakCache.Bins, "waveform peaks computed");
+            PeakCache.Put(peaksFile, peakInfo.LastWriteTimeUtc.Ticks, peakInfo.Length, 1, rawPeaks);
+            var cachedPeaks = PeakCache.Get(peaksFile, peakInfo.LastWriteTimeUtc.Ticks, peakInfo.Length, 1);
+            Check(cachedPeaks != null && cachedPeaks.Length == PeakCache.Bins &&
+                cachedPeaks.Zip(rawPeaks).All(p => Math.Abs(p.First - Math.Clamp(p.Second, 0, 1)) <= 1f / 255 + 1e-4f), "waveform peak cache roundtrip");
+            Check(PeakCache.Get(peaksFile, peakInfo.LastWriteTimeUtc.Ticks + 1, peakInfo.Length, 1) == null &&
+                PeakCache.Get(peaksFile, peakInfo.LastWriteTimeUtc.Ticks, peakInfo.Length + 1, 1) == null &&
+                PeakCache.Get(peaksFile, peakInfo.LastWriteTimeUtc.Ticks, peakInfo.Length, 2) == null,
+                "waveform cache invalidated by modification, size or channel count");
+            Check(File.Exists(Path.Combine(home, "peaks.bin")), "waveform cache persisted to disk");
+            var stereoPeakClip = new Clip("StereoPeaks",
+                Enumerable.Range(0, 4800).SelectMany(i => new[] { (float)(.8 * Math.Sin(i * 2 * Math.PI * 200 / 48000)), (float)(.2 * Math.Sin(i * 2 * Math.PI * 200 / 48000)) }).ToArray(),
+                48000, 2);
+            var stereoPeakFile = Path.Combine(home, "立体声峰值.wav");
+            SoundFile.Write(stereoPeakFile, stereoPeakClip);
+            var stereoPeakInfo = new FileInfo(stereoPeakFile);
+            var stereoPeaks = SoundFile.Peaks(stereoPeakFile, PeakCache.Bins);
+            Check(stereoPeaks.Length == PeakCache.Bins * 2, "stereo peaks keep one row per channel");
+            float peakLeft = stereoPeaks.Take(PeakCache.Bins).Max(), peakRight = stereoPeaks.Skip(PeakCache.Bins).Max();
+            Check(Math.Abs(peakLeft - .8f) < .02f && Math.Abs(peakRight - .2f) < .02f && peakLeft > peakRight * 3.5f,
+                $"per-channel peaks keep channel balance L={peakLeft:0.00} R={peakRight:0.00}");
+            PeakCache.Put(stereoPeakFile, stereoPeakInfo.LastWriteTimeUtc.Ticks, stereoPeakInfo.Length, 2, stereoPeaks);
+            var cachedStereoPeaks = PeakCache.Get(stereoPeakFile, stereoPeakInfo.LastWriteTimeUtc.Ticks, stereoPeakInfo.Length, 2);
+            Check(cachedStereoPeaks != null && cachedStereoPeaks.Length == PeakCache.Bins * 2 &&
+                cachedStereoPeaks.Zip(stereoPeaks).All(p => Math.Abs(p.First - Math.Clamp(p.Second, 0, 1)) <= 1f / 255 + 1e-4f), "stereo peak cache roundtrip");
+            typeof(PeakCache).GetField("entries", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.SetValue(null, null);
+            var reloadedPeaks = PeakCache.Get(peaksFile, peakInfo.LastWriteTimeUtc.Ticks, peakInfo.Length, 1);
+            Check(reloadedPeaks != null && reloadedPeaks.SequenceEqual(cachedPeaks!), "waveform cache reloads from disk");
+            var reloadedStereo = PeakCache.Get(stereoPeakFile, stereoPeakInfo.LastWriteTimeUtc.Ticks, stereoPeakInfo.Length, 2);
+            Check(reloadedStereo != null && reloadedStereo.SequenceEqual(cachedStereoPeaks!), "stereo waveform cache reloads from disk");
+            typeof(PeakCache).GetField("entries", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.SetValue(null, null);
+            File.WriteAllText(Path.Combine(home, "peaks.bin"), "CYEKPK1\nlegacy");
+            Check(PeakCache.Get(peaksFile, peakInfo.LastWriteTimeUtc.Ticks, peakInfo.Length, 1) == null &&
+                new FileInfo(Path.Combine(home, "peaks.bin")).Length == 0, "legacy peak cache file is discarded");
+            PeakCache.Put(peaksFile, peakInfo.LastWriteTimeUtc.Ticks, peakInfo.Length, 1, rawPeaks);
+            var peakHeader = File.ReadAllBytes(Path.Combine(home, "peaks.bin"));
+            Check(peakHeader.Length > 8 && peakHeader.AsSpan(0, 8).SequenceEqual("CYEKPK2\n"u8), "peak cache rewrites the current format");
+
+            var scanRoot = Directory.CreateDirectory(Path.Combine(home, "ScanTest")).FullName;
+            var scanSub = Directory.CreateDirectory(Path.Combine(scanRoot, "Sub")).FullName;
+            SoundFile.Write(Path.Combine(scanSub, "hit.wav"), input);
+            SoundFile.Write(Path.Combine(scanSub, "stereo.wav"), stereoPeakClip);
+            File.WriteAllText(Path.Combine(scanSub, "broken.wav"), "not a wav");
+            File.WriteAllText(Path.Combine(scanSub, "skip.txt"), "ignored");
+            var scan1 = Library.Scan([scanRoot], new Progress<ScanProgress>(), CancellationToken.None);
+            Check(scan1.Failed == 1 && scan1.Items.Count == 2, "scan finds supported files recursively and counts unreadable ones");
+            var scannedStereo = scan1.Items.Single(x => x.Name == "stereo");
+            Check(scannedStereo.Channels == 2 && scannedStereo.ChannelCount == "2 ch" && scannedStereo.Rate == 48000 && scannedStereo.Bits == 24 &&
+                Math.Abs(scannedStereo.Seconds - .1) < .001, "scan reads header metadata and channel count");
+            var scannedHit = scan1.Items.Single(x => x.Name == "hit");
+            Check(scannedHit.Modified == File.GetLastWriteTimeUtc(scannedHit.Path).Ticks && scannedHit.Bytes == new FileInfo(scannedHit.Path).Length,
+                "enumerated timestamps match file metadata");
+            Check(File.Exists(Path.Combine(home, "index.bin")) && !File.Exists(Path.Combine(home, "index.json")), "scan stores binary index");
+            var hitBytes = File.ReadAllBytes(scannedHit.Path);
+            hitBytes[24] = 0x00; hitBytes[25] = 0x7D;
+            File.WriteAllBytes(scannedHit.Path, hitBytes);
+            File.SetLastWriteTimeUtc(scannedHit.Path, new DateTime(scannedHit.Modified, DateTimeKind.Utc));
+            var scan2 = Library.Scan([scanRoot], new Progress<ScanProgress>(), CancellationToken.None);
+            Check(scan2.Items.Single(x => x.Name == "hit").Rate == 48000, "unchanged file reuses cached header without reopening");
+            File.Delete(Path.Combine(home, "index.bin"));
+            Library.Store("index.json", new List<Entry> { new(scannedHit.Path, scannedHit.Modified, scannedHit.Bytes, 123.456, 48000, 1, 24) });
+            var scan3 = Library.Scan([scanRoot], new Progress<ScanProgress>(), CancellationToken.None);
+            Check(Math.Abs(scan3.Items.Single(x => x.Name == "hit").Seconds - 123.456) < 1e-9 &&
+                File.Exists(Path.Combine(home, "index.bin")) && !File.Exists(Path.Combine(home, "index.json")), "legacy JSON index migrates to binary cache");
+            var metaLib = new Library();
+            metaLib.Tags["a.wav"] = ["金属", "撞击"];
+            metaLib.Notes["a.wav"] = "备注";
+            metaLib.Favorites.Add("a.wav");
+            Library.Store("metadata-test.json", metaLib);
+            var metaBack = Library.Load<Library>("metadata-test.json");
+            Check(metaBack.Tags["a.wav"].SequenceEqual(new[] { "金属", "撞击" }) && metaBack.Notes["a.wav"] == "备注" && metaBack.Favorites.Contains("a.wav"), "metadata library persistence");
+            Check(Updates.Order("v0.1beta") < Updates.Order("v0.1beta2") && Updates.Order("v0.1beta2") < Updates.Order("v0.1") &&
+                Updates.Order("v0.1") < Updates.Order("v0.1.1beta") && Updates.Order("v0.1.1beta") < Updates.Order("v0.2beta"), "release version ordering");
             var install = Directory.CreateDirectory(Path.Combine(home, "Installed")).FullName;
             var update = Directory.CreateDirectory(Path.Combine(home, "Update")).FullName;
             foreach (var name in Updates.Files)
@@ -206,6 +383,33 @@ class Checks
             {
                 var view = Find<WaveView>("Preview");
                 var files = Find<DataGrid>("Files");
+                var folders = Find<TreeView>("Folders");
+                TreeViewItem? NodeByKey(string key)
+                {
+                    TreeViewItem? Walk(ItemCollection items)
+                    {
+                        foreach (var entry in items)
+                        {
+                            if (entry is not TreeViewItem node) continue;
+                            if (node.Tag as string == key) return node;
+                            var hit = Walk(node.Items);
+                            if (hit != null) return hit;
+                        }
+                        return null;
+                    }
+                    return Walk(folders.Items);
+                }
+                void PickFolder(string path)
+                {
+                    var key = Library.RealFolderKey(path);
+                    var node = NodeByKey(key) ?? throw new Exception("missing folder node " + path);
+                    for (var p = node.Parent as TreeViewItem; p != null; p = p.Parent as TreeViewItem) p.IsExpanded = true;
+                    if (!node.IsSelected) node.IsSelected = true;
+                    if (!string.Equals(Library.NormalizeFolderKey(Library.Load<Library>("library.json").LastFolder), key, StringComparison.OrdinalIgnoreCase))
+                        Call("EnterFolder", key);
+                }
+                // Start from "all sounds" so the run does not depend on the folder selected last time.
+                Call("ShowAll", w, new RoutedEventArgs());
                 for (int i = 0; i < 100 && view.Audio == null; i++) await Task.Delay(100);
                 Console.WriteLine(Find<TextBlock>("Status").Text);
                 Check(files.Items.Count > 0 && view.Audio != null, $"library {files.Items.Count} files");
@@ -240,9 +444,13 @@ class Checks
                     Check(bus.IsPlaying(true), "automatic preview respects rack playback");
                     bus.Stop(true);
                 }
-                Check(Find<TreeView>("Folders").TranslatePoint(new Point(), Find<DockPanel>("Side")).Y <= 56 && Find<TextBlock>("TotalFiles").Text == files.Items.Count.ToString("N0"), "one-row library count and compact folder header");
+                var allEntries = (System.Collections.ICollection)typeof(MainWindow).GetField("entries", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(w)!;
+                Check(folders.TranslatePoint(new Point(), Find<DockPanel>("Side")).Y <= 56 && Find<TextBlock>("TotalFiles").Text == allEntries.Count.ToString("N0"), "one-row library count and compact folder header");
                 Shot("Preview");
                 object? Call(string method, params object[] args) => typeof(MainWindow).GetMethod(method, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(w, args);
+                var launches = new List<System.Diagnostics.ProcessStartInfo>();
+                typeof(MainWindow).GetField("explorerLaunch", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .SetValue(w, (Action<System.Diagnostics.ProcessStartInfo>)(p => launches.Add(p)));
                 var busy = (long)Call("BeginBusy", "正在加载素材库", "正在建立索引…", true)!;
                 Call("SetProgress", 50d, "正在加载音效文件…"); Shot("Progress");
                 Check(Find<Grid>("Busy").IsVisible && Find<ProgressBar>("Progress").Value == 50, "centered progress");
@@ -261,6 +469,23 @@ class Checks
                 };
                 timer.Start(); Call("ShowNotes");
                 Check(Library.Load<Library>("library.json").HideNotes, "release notes opt-out");
+                bool editorSeen = false;
+                var editorTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
+                editorTimer.Tick += (_, _) =>
+                {
+                    editorTimer.Stop();
+                    var editor = app.Windows.OfType<Window>().Single(x => x != w && x.Title == "标签与备注");
+                    editor.UpdateLayout();
+                    var shot = new RenderTargetBitmap((int)editor.ActualWidth, (int)editor.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                    shot.Render(editor);
+                    var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(shot));
+                    using (var output = File.Create("MetadataDialog.png")) enc.Save(output);
+                    editorSeen = editor.ActualHeight > 200;
+                    editor.Close();
+                };
+                editorTimer.Start();
+                Click("TagButton");
+                Check(editorSeen, "metadata editor opens from library toolbar");
                 view.SelectRegion(.10, .65);
                 var handle = Find<Button>("DragClip");
                 void CheckPreviewHandle()
@@ -336,6 +561,23 @@ class Checks
                 Check(rack.Audio!.Data.SequenceEqual(cut.Data) && rack.A == .4 && rack.B == .9, "reverse off and mirror selection");
                 Click("Trim"); await Task.Delay(250);
                 Check(Math.Abs(rack.Audio!.Frames - cut.Frames * .5) < 2, "rack crop");
+                var undo = Find<Button>("RackUndo");
+                var redo = Find<Button>("RackRedo");
+                Check(undo.IsEnabled && !redo.IsEnabled, "history buttons follow history position");
+                Click("RackUndo"); await Task.Delay(400);
+                Check(rack.Audio != null && rack.Audio.Data.SequenceEqual(cut.Data) && Math.Abs(rack.A - .4) < 1e-9 && Math.Abs(rack.B - .9) < 1e-9, "undo restores pre-crop input and selection");
+                Check(redo.IsEnabled, "redo enabled after undo");
+                Click("RackRedo"); await Task.Delay(400);
+                Check(Math.Abs(rack.Audio!.Frames - cut.Frames * .5) < 2, "redo restores cropped input");
+                Click("RackUndo"); await Task.Delay(400);
+                Check(rack.Audio!.Data.SequenceEqual(cut.Data), "undo again restores original input");
+                var timeKnob = (Dial)Find<System.Windows.Controls.Primitives.UniformGrid>("TimeDials").Children[1];
+                timeKnob.SetValueDirect(1.5); Call("CommitRack");
+                Click("RackUndo"); await Task.Delay(400);
+                Check(timeKnob.Value == 1 && Math.Abs(rack.Audio!.Frames - cut.Frames) < 2, "undo restores knob value and rendered audio");
+                Call("SaveSessionNow");
+                var savedSession = Library.Load<Session>("UpdateBackup/session.json");
+                Check(savedSession.Source == ((Entry)files.SelectedItem).Path && savedSession.Name == cut.Name && File.Exists(Path.Combine(home, "UpdateBackup", "rack.f32")), "manual exit saves workspace session");
                 w.Width = 740; w.Height = 790; await Task.Delay(300); Shot("Small");
                 var selected = (Entry)files.SelectedItem;
                 var method = typeof(MainWindow).GetMethod("Rate", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
@@ -357,10 +599,343 @@ class Checks
                 SoundFile.Write(Path.Combine(nested, "one.wav"), cut);
                 var paths = new[] { root, root };
                 await (Task)Call("ImportFolders", (object)paths)!;
-                Check(files.Items.Count == 1 && Find<TextBox>("Search").Text == "", "folder import clears filters and scans subfolders");
+                var rootNode = NodeByKey(Library.RealFolderKey(root));
+                Check(Find<TextBox>("Search").Text == "" && rootNode != null && NodeByKey(Library.RealFolderKey(nested)) != null &&
+                    rootNode!.IsSelected && !rootNode.IsExpanded,
+                    "folder import clears filters and selects the new root without expanding it");
+                var rootRow = files.Items.OfType<FolderRow>().SingleOrDefault();
+                Check(rootRow != null && rootRow.Name == "Subfolder" && rootRow.Key == Library.RealFolderKey(nested) && !rootRow.IsVirtual &&
+                    files.Items.OfType<FolderRow>().All(r => r.Name != "上一级") &&
+                    files.Items.OfType<Entry>().Count() == 0 && Find<StackPanel>("NoFiles").Visibility != Visibility.Visible &&
+                    Find<TextBlock>("Location").Text.Contains("1 个文件夹"),
+                    "clicking the root folder lists its child folder in the file area without an up row");
+                var upButton = Find<Button>("UpButton");
+                Check(upButton.Visibility == Visibility.Visible && files.Items.OfType<FolderRow>().Count() == 1,
+                    "up button appears outside the list when browsing a folder");
+                files.SelectedItem = rootRow!;
+                Call("ListMenuOpened", files, new RoutedEventArgs());
+                var folderMenu = files.ContextMenu!;
+                Check(folderMenu.Items[0] is MenuItem { Header: "添加到快速访问" } &&
+                    folderMenu.Items[1] is MenuItem { Header: "定位到文件夹" } &&
+                    folderMenu.Items[3] is MenuItem { Visibility: Visibility.Collapsed } &&
+                    folderMenu.Items[4] is MenuItem { Visibility: Visibility.Collapsed },
+                    "folder row context menu offers quick access and locate without sound-only commands");
+                Call("MenuQuickAccess", files, new RoutedEventArgs());
+                var folderQuickList = Find<StackPanel>("QuickAccessList");
+                var folderQuick = folderQuickList.Children.OfType<Button>().FirstOrDefault(b => (b.Tag as string) == rootRow.Key);
+                Check(folderQuick != null && Library.Load<Library>("library.json").QuickAccess.Contains(rootRow.Key) &&
+                    folderQuick!.ToolTip is string ftip && ftip.Contains("单击在列表中打开") && ftip.Contains("文件资源管理器"),
+                    "folder row can be added to quick access");
+                Call("ListMenuOpened", files, new RoutedEventArgs());
+                Check(folderMenu.Items[0] is MenuItem { Header: "从快速访问移除" }, "folder row menu reflects quick access membership");
+                Check(folderMenu.Items[1] is MenuItem locateMenu && locateMenu.IsEnabled &&
+                    locateMenu.ToolTip is string ltip && ltip.Contains("文件资源管理器"), "locate menu explains it opens file explorer");
+                var quickLocate = folderQuick!.ContextMenu!.Items.OfType<MenuItem>().LastOrDefault();
+                Check(quickLocate is { Header: "定位文件夹", IsEnabled: true }, "folder shortcut offers explorer locate");
+                quickLocate!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Check(launches.Count == 1 && launches[0].FileName == "explorer.exe" && launches[0].Arguments == $"\"{nested}\"",
+                    "quick access locate opens the folder in file explorer");
+                launches.Clear();
+                folderQuick.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(450);
+                Check(NodeByKey(Library.RealFolderKey(nested))!.IsSelected && NodeByKey(Library.RealFolderKey(root))!.IsExpanded &&
+                    files.Items.OfType<Entry>().Any(e => e.FileName == "one.wav"),
+                    "clicking a folder shortcut locates it in the tree and lists its sounds");
+                PickFolder(root);
+                rootNode!.IsExpanded = false;
+                Check(rootNode.IsSelected && !rootNode.IsExpanded && files.Items.OfType<FolderRow>().Single().Name == "Subfolder",
+                    "returning to the root folder restores the folder view");
+                Call("RemoveQuickAccess", rootRow.Key);
+                Check(!Library.Load<Library>("library.json").QuickAccess.Contains(rootRow.Key) &&
+                    folderQuickList.Children.OfType<Button>().All(b => (b.Tag as string) != rootRow.Key),
+                    "folder quick access entry can be removed");
+                Call("EnterFolder", rootRow!.Key);
+                await Task.Delay(500);
+                Check(files.Items.OfType<Entry>().Count() == 1 && files.SelectedItem is Entry onlyEntry && onlyEntry.FileName == "one.wav" &&
+                    files.Columns[0].Header as string == "文件名" && view.Audio != null &&
+                    rootNode!.IsSelected && !rootNode.IsExpanded &&
+                    !NodeByKey(Library.RealFolderKey(nested))!.IsSelected &&
+                    Library.NormalizeFolderKey(Library.Load<Library>("library.json").LastFolder) == Library.RealFolderKey(nested),
+                    "entering a child folder row lists its direct files without touching the left tree");
+                upButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(files.Items.OfType<Entry>().Count() == 0 && files.Items.OfType<FolderRow>().Single().Name == "Subfolder" &&
+                    rootNode!.IsSelected && !rootNode.IsExpanded &&
+                    Library.NormalizeFolderKey(Library.Load<Library>("library.json").LastFolder) == Library.RealFolderKey(root),
+                    "clicking the up button returns to the parent folder without touching the left tree");
+                upButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(upButton.Visibility != Visibility.Visible &&
+                    Library.NormalizeFolderKey(Library.Load<Library>("library.json").LastFolder) == null &&
+                    files.Items.OfType<FolderRow>().Count() == 0 && Find<TextBlock>("Location").Text.StartsWith("全部音效"),
+                    "going up from a top-level folder returns to all sounds");
+                PickFolder(root);
+                Check(rootNode!.IsSelected && !rootNode.IsExpanded && files.Items.OfType<FolderRow>().Single().Name == "Subfolder",
+                    "selecting a folder on the left shows its children without expanding the tree");
+                Call("EnterFolder", Library.RealFolderKey(nested));
+                await Task.Delay(300);
+                Check(rootNode!.IsSelected && !rootNode.IsExpanded && !NodeByKey(Library.RealFolderKey(nested))!.IsSelected &&
+                    files.Items.OfType<Entry>().Count() == 1,
+                    "right-side navigation keeps the left selection and expansion untouched");
+                Call("BuildTreeForSavedFolder");
+                var restoredRoot = NodeByKey(Library.RealFolderKey(root));
+                var restoredNode = NodeByKey(Library.RealFolderKey(nested));
+                Check(restoredRoot != null && restoredRoot.IsExpanded && restoredNode != null && restoredNode.IsSelected && !restoredNode.IsExpanded &&
+                    files.Items.OfType<Entry>().Count() == 1,
+                    "startup restore reveals the active folder in the left tree without leaving it selected nowhere");
+                Call("EnterFolder", rootRow.Key);
+                await Task.Delay(300);
                 SoundFile.Write(Path.Combine(nested, "two.wav"), cut);
                 await (Task)Call("ImportFolders", (object)new[] { root })!;
-                Check(files.Items.Count == 2 && Library.Load<Library>("library.json").Roots.Count(p => p == root) == 1, "folder re-drop indexes new samples without duplication");
+                Check(files.Items.OfType<FolderRow>().Count() == 1 && files.Items.OfType<FolderRow>().Single().Name == "Subfolder" &&
+                    files.Items.OfType<Entry>().Count() == 0 &&
+                    Library.Load<Library>("library.json").Roots.Count(p => p == root) == 1,
+                    "folder re-drop indexes new samples without duplication");
+                PickFolder(nested);
+                await Task.Delay(450);
+                Check(files.Items.OfType<Entry>().Count() == 2 && view.Audio != null, "subfolder lists newly indexed sample");
+                Check(files.Columns.Count == 9 && (string)files.Columns[2].Header == "通道" && (string)files.Columns[4].Header == "时长" &&
+                    files.Columns.Cast<DataGridColumn>().All(c => (string)c.Header != "声道"), "channel count column sits between waveform and duration");
+                var stereoHit = new Clip("StereoHit", [.. cut.Data.SelectMany(x => new[] { x, x * .25f })], cut.Rate, 2);
+                SoundFile.Write(Path.Combine(nested, "stereo.wav"), stereoHit);
+                await (Task)Call("ImportFolders", (object)new[] { root })!;
+                PickFolder(nested);
+                await Task.Delay(450);
+                Check(files.Items.OfType<Entry>().Count() == 3, "folder refresh picks up added stereo sample");
+                var stereoEntry = files.Items.OfType<Entry>().Single(x => x.Name == "stereo");
+                Check(stereoEntry.Channels == 2 && stereoEntry.ChannelCount == "2 ch" && stereoEntry.FileName == "stereo.wav",
+                    "channel count column shows two channels and the full file name");
+                w.Width = 1707; w.Height = 1018; await Task.Delay(350);
+                files.SelectedItem = stereoEntry;
+                files.ScrollIntoView(stereoEntry);
+                for (int i = 0; i < 40 && stereoEntry.Peaks == null; i++) await Task.Delay(100);
+                Check(stereoEntry.Peaks is { Length: > 0 } stereoRows && stereoRows.Length == PeakCache.Bins * 2 &&
+                    stereoRows.Take(PeakCache.Bins).Max() > stereoRows.Skip(PeakCache.Bins).Max() * 2,
+                    "list waveform loads stacked peaks for both stereo channels");
+                var target = (Entry)files.SelectedItem;
+                Call("ApplyMetadata", target, new[] { "金属", "撞击" }, "测试备注", true);
+                var metaSaved = Library.Load<Library>("library.json");
+                Check(metaSaved.Tags[target.Path].SequenceEqual(new[] { "金属", "撞击" }) && metaSaved.Notes[target.Path] == "测试备注" && metaSaved.Favorites.Contains(target.Path), "tags, notes and favorites persisted");
+                Check(target.TagsText == "金属  撞击" && target.NoteMark == "✎" && target.TagTip.Contains("测试备注"), "metadata displayed in list");
+                Find<TextBox>("Search").Text = "金属";
+                Check(files.Items.Count == 1 && files.Items.Contains(target), "search matches tags");
+                Find<TextBox>("Search").Text = "测试备注";
+                Check(files.Items.Count == 1 && files.Items.Contains(target), "search matches notes");
+                Find<TextBox>("Search").Text = "";
+                var favOnly = Find<System.Windows.Controls.Primitives.ToggleButton>("FavOnly");
+                favOnly.IsChecked = true; favOnly.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(files.Items.Count == 1 && files.Items.Contains(target), "favorites-only filter");
+                favOnly.IsChecked = false; favOnly.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Call("ToggleFavorite", target);
+                Check(!target.Favorite && !Library.Load<Library>("library.json").Favorites.Contains(target.Path), "favorite toggled off");
+                Call("ToggleFavorite", target);
+                Check(target.Favorite, "favorite toggled on");
+                Shot("Metadata");
+
+                // Context menu entries, quick access panel and locate-folder.
+                Call("ListMenuOpened", files, new RoutedEventArgs());
+                var listMenu = files.ContextMenu!;
+                Check(listMenu.Items.Count == 5 && listMenu.Items[0] is MenuItem { Header: "添加到快速访问" } &&
+                    listMenu.Items[1] is MenuItem { Header: "定位到文件夹" }, "sound list context menu offers quick access and locate folder");
+                Call("MenuQuickAccess", files, new RoutedEventArgs());
+                Check(Library.Load<Library>("library.json").QuickAccess.Contains(target.Path), "quick access entry is persisted");
+                var quickList = Find<StackPanel>("QuickAccessList");
+                var quickScroll = Find<ScrollViewer>("QuickAccessScroll");
+                var quickButton = quickList.Children.OfType<Button>().FirstOrDefault(b => (b.Tag as string) == target.Path);
+                Check(quickButton != null && quickButton.Content is StackPanel, "quick access item appears in the sidebar");
+                var side = Find<DockPanel>("Side");
+                Check(quickScroll.TranslatePoint(new Point(), side).Y < Find<System.Windows.Controls.Primitives.UniformGrid>("StarIndex").TranslatePoint(new Point(), side).Y,
+                    "quick access panel sits above the star index");
+                Click("QuickAccessToggle");
+                Check(quickScroll.Visibility == Visibility.Collapsed && !Library.Load<Library>("library.json").QuickAccessOpen, "quick access panel collapses");
+                Click("QuickAccessToggle");
+                Check(quickScroll.Visibility == Visibility.Visible && Library.Load<Library>("library.json").QuickAccessOpen, "quick access panel expands again");
+                Call("SelectFolderNode", Library.RealFolderKey(root));
+                Check(files.Items.OfType<Entry>().Count() == 0 && files.Items.OfType<FolderRow>().Single().Name == "Subfolder",
+                    "moving to root hides nested files and shows its child folder");
+                quickButton!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(500);
+                Check(files.SelectedItem is Entry jumped && jumped.Path == target.Path && Library.NormalizeFolderKey(Library.Load<Library>("library.json").LastFolder) == Library.RealFolderKey(nested),
+                    "quick access jumps to the sound and its folder");
+                files.SelectedItem = target;
+                Call("MenuLocateFolder", files, new RoutedEventArgs());
+                Check(launches.Count == 1 && launches[0].FileName == "explorer.exe" && launches[0].Arguments == $"/select,\"{target.Path}\"",
+                    "locate on a sound opens file explorer with the file selected");
+                Check(files.SelectedItem is Entry kept && kept.Path == target.Path && files.Items.OfType<Entry>().Count() == 3,
+                    "locate in explorer leaves the list selection and view unchanged");
+                launches.Clear();
+                Call("RemoveQuickAccess", target.Path);
+                Check(!Library.Load<Library>("library.json").QuickAccess.Contains(target.Path) && quickList.Children.OfType<Button>().All(b => (b.Tag as string) != target.Path),
+                    "quick access entry can be removed");
+                Call("AddQuickAccess", target.Path);
+
+                // Index-only virtual folders: create, rename, drag-reparent, aggregate view, alias rename, delete.
+                var virtualKey = (string)Call("CreateVirtualFolder", null!, "精选")!;
+                var virtualNode = NodeByKey(virtualKey);
+                Check(Library.Load<Library>("library.json").Folders.Any(v => v.Name == "精选") && !Directory.Exists(Path.Combine(root, "精选")) && virtualNode != null &&
+                    virtualNode.Header is StackPanel vheader && vheader.Children.OfType<TextBlock>().Any(t => t.Text == "精选"),
+                    "virtual folder is created in the index only and appears in the tree");
+                Check((bool)Call("RenameFolder", virtualKey, "金属精选")!, "virtual folder rename succeeds");
+                Check(Library.Load<Library>("library.json").Folders.Any(v => v.Name == "金属精选") && NodeByKey(virtualKey) != null, "virtual folder rename persists");
+                Check((bool)Call("TryMoveFolder", Library.RealFolderKey(nested), virtualKey)!, "folder can be dropped into a virtual folder");
+                Check(NodeByKey(Library.RealFolderKey(nested))?.Parent is TreeViewItem vparent && ReferenceEquals(vparent, NodeByKey(virtualKey)),
+                    "dropped folder becomes a child of the virtual folder");
+                Check(!(bool)Call("TryMoveFolder", virtualKey, Library.RealFolderKey(nested))!, "moving a folder under its own descendant is rejected");
+                Call("SelectFolderNode", virtualKey);
+                await Task.Delay(450);
+                Check(files.Items.OfType<Entry>().Count() == 3 &&
+                    files.Items.OfType<FolderRow>().Any(r => r.Key == Library.RealFolderKey(nested)) &&
+                    Find<TextBlock>("Location").Text.Contains("金属精选"), "virtual folder gathers sounds filed under it and lists its child folder");
+                var linkedFolderRow = files.Items.OfType<FolderRow>().Single(r => r.Key == Library.RealFolderKey(nested));
+                files.SelectedItem = linkedFolderRow;
+                Call("ListMenuOpened", files, new RoutedEventArgs());
+                Check(folderMenu.Items[1] is MenuItem { Header: "定位到文件夹", Visibility: Visibility.Visible, IsEnabled: true },
+                    "folder row in a virtual folder still offers locate");
+                Call("MenuLocateFolder", files, new RoutedEventArgs());
+                await Task.Delay(250);
+                Check(launches.Count == 1 && launches[0].FileName == "explorer.exe" && launches[0].Arguments == $"\"{nested}\"" &&
+                    NodeByKey(Library.RealFolderKey(nested)) is { IsSelected: false } &&
+                    NodeByKey(virtualKey)!.IsSelected && files.Items.OfType<Entry>().Count() == 3 &&
+                    Find<TextBlock>("Location").Text.Contains("金属精选"),
+                    "locating a folder row opens file explorer without changing the in-app view");
+                launches.Clear();
+                Call("SelectFolderNode", virtualKey);
+                await Task.Delay(400);
+                Check(files.Items.OfType<Entry>().Count() == 3 &&
+                    files.Items.OfType<FolderRow>().Any(r => r.Key == Library.RealFolderKey(nested)) &&
+                    Find<TextBlock>("Location").Text.Contains("金属精选"), "virtual folder view restores after locating a child folder");
+                Find<TextBox>("Search").Text = "stereo";
+                Check(files.Items.OfType<FolderRow>().Count() == 0 && files.Items.OfType<Entry>().Count() == 1 &&
+                    files.Items.OfType<Entry>().Single().Name == "stereo", "searching hides folder rows and keeps matching sounds");
+                Find<TextBox>("Search").Text = "";
+                Shot("Folders");
+                Check((bool)Call("RenameFolder", Library.RealFolderKey(nested), "撞击层")!, "real folder display rename succeeds");
+                Check(Library.Load<Library>("library.json").FolderNames[nested] == "撞击层" && Directory.Exists(nested) && Path.GetFileName(nested) == "Subfolder",
+                    "real folder rename is only a display alias and leaves the disk untouched");
+                Call("ClearFolderAlias", nested);
+                Check(!Library.Load<Library>("library.json").FolderNames.ContainsKey(nested), "custom folder name can be cleared");
+                Check((bool)Call("TryMoveFolder", Library.RealFolderKey(nested), Library.RealFolderKey(root))!, "folder can be moved back to its natural parent");
+                Check(NodeByKey(Library.RealFolderKey(nested))?.Parent is TreeViewItem rparent && ReferenceEquals(rparent, NodeByKey(Library.RealFolderKey(root))),
+                    "restored folder returns under the root folder");
+                Call("AddQuickAccess", virtualKey);
+                var virtualQuick = quickList.Children.OfType<Button>().FirstOrDefault(b => (b.Tag as string) == virtualKey);
+                var virtualQuickMenu = virtualQuick?.ContextMenu?.Items.OfType<MenuItem>().LastOrDefault();
+                Check(virtualQuick != null && virtualQuickMenu is { Header: "定位文件夹", IsEnabled: false },
+                    "virtual folder shortcut disables explorer locate");
+                Call("ExploreFolderKey", virtualKey);
+                Check(launches.Count == 0 && Find<TextBlock>("Status").Text.Contains("没有对应的磁盘目录"),
+                    "virtual folder reports that it has no disk path");
+                Call("RemoveQuickAccess", virtualKey);
+                Check((bool)Call("DeleteVirtualFolder", virtualKey)!, "virtual folder deletion succeeds");
+                Check(NodeByKey(virtualKey) == null && Library.Load<Library>("library.json").Folders.All(v => v.Name != "金属精选"), "deleted virtual folder disappears");
+                PickFolder(nested);
+                await Task.Delay(450);
+
+                for (int i = 0; i < 50 && view.Audio == null; i++) await Task.Delay(50);
+                await Task.Delay(150);
+                Call("Play", false, 0.25d, false);
+                await Task.Delay(60);
+                Check(bus.IsPlaying(false), "waveform click starts preview playback");
+                var startPosition = bus.Position(false)!.Value;
+                var scratch = new float[4800];
+                bus.Read(scratch, 0, scratch.Length);
+                Check(bus.Position(false)!.Value > startPosition + .01, "playback advances from the clicked start position");
+                await Task.Delay(60);
+                var headField = typeof(WaveView).GetField("head", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+                var markField = typeof(WaveView).GetField("mark", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+                Check(Math.Abs((double)markField.GetValue(view)! - startPosition) < .002 &&
+                    (double)headField.GetValue(view)! > startPosition + .01,
+                    "white start marker stays fixed while the yellow playhead advances");
+                var ownHandle = new WindowInteropHelper(w).Handle;
+                Check(!(bool)Call("PauseForExternalApp", ownHandle)! && bus.IsPlaying(false),
+                    "focus inside the same app does not isolate playback");
+                var tray = FindWindow("Shell_TrayWnd", null);
+                Check(tray != IntPtr.Zero, "taskbar window found for focus isolation test");
+                var frozenBefore = bus.Position(false)!.Value;
+                bool pausedByFocus = (bool)Call("PauseForExternalApp", tray)!;
+                Check(pausedByFocus && bus.IsPaused(false) && !bus.IsPlaying(false) &&
+                    Math.Abs(bus.Position(false)!.Value - frozenBefore) < 1e-9,
+                    "switching to another app pauses playback in place");
+                Call("Toggle", false);
+                Check(bus.IsPlaying(false) && Math.Abs(bus.Position(false)!.Value - frozenBefore) < 1e-9,
+                    "play resumes from the paused spot after returning");
+                Call("ToggleStop", false);
+                Check(!bus.IsPlaying(false) && Math.Abs(bus.Position(false)!.Value - startPosition) < .001,
+                    "space stops playback back at the recorded start");
+                await Task.Delay(90);
+                var head = (double)headField.GetValue(view)!;
+                var mark = (double)markField.GetValue(view)!;
+                Check(Math.Abs(head - startPosition) < .002 && Math.Abs(mark - startPosition) < .002,
+                    "stopped cursor stays visible at the recorded start");
+                Call("ToggleStop", false);
+                Check(bus.IsPlaying(false) && Math.Abs(bus.Position(false)!.Value - startPosition) < .001,
+                    "space restarts from the recorded start position");
+                bus.Read(scratch, 0, scratch.Length);
+                var playhead = bus.Position(false)!.Value;
+                Call("Toggle", false);
+                Check(bus.IsPaused(false) && !bus.IsPlaying(false) && Math.Abs(bus.Position(false)!.Value - playhead) < 1e-9,
+                    "pause key freezes the cursor in place");
+                Call("Toggle", false);
+                Check(bus.IsPlaying(false) && Math.Abs(bus.Position(false)!.Value - playhead) < 1e-9,
+                    "pause key resumes from the frozen position");
+                bus.Read(scratch, 0, scratch.Length);
+                Check(bus.Position(false)!.Value > playhead, "resumed playback advances past the frozen position");
+                Call("Toggle", false);
+                Call("ToggleStop", false);
+                Check(!bus.IsPaused(false) && !bus.IsPlaying(false) && Math.Abs(bus.Position(false)!.Value - startPosition) < .001,
+                    "space stops a paused deck back at the recorded start");
+
+                bool externalCover = WindowLayer.ForegroundFullscreen(new WindowInteropHelper(w).Handle, Environment.ProcessId, out _);
+                Check(Library.Load<Library>("library.json").AlwaysOnTop && (w.Topmost || externalCover), "always-on-top starts enabled");
+                Call("FlipTopmost");
+                Check(!Library.Load<Library>("library.json").AlwaysOnTop && !w.Topmost,
+                    "layout menu toggle disables always-on-top and persists");
+                Call("FlipTopmost");
+                Check(Library.Load<Library>("library.json").AlwaysOnTop && (w.Topmost || externalCover),
+                    "layout menu toggle restores always-on-top");
+                w.Opacity = 0;
+                double areaWidth = SystemParameters.WorkArea.Width, areaHeight = SystemParameters.WorkArea.Height;
+                Call("SetWindowFraction", 1 / 3d);
+                await Task.Delay(250);
+                int third = MainWindow.PresetPercent(Math.Floor(areaWidth / 3));
+                Check(Math.Abs(w.Width - Math.Floor(areaWidth / 3)) < 1 && Math.Abs(w.Height - areaHeight) < 1 &&
+                    Math.Abs(w.Left - SystemParameters.WorkArea.Left) < 1 && Math.Abs(w.Top - SystemParameters.WorkArea.Top) < 1 &&
+                    Math.Abs(Find<Grid>("Shell").LayoutTransform.Value.M11 - third / 100d) < .001 &&
+                    Library.Load<Library>("library.json").UiPercent == third,
+                    $"one-third preset sizes the window and scales the layout to {third}%");
+                Call("SetWindowFraction", 1 / 4d);
+                await Task.Delay(250);
+                int quarter = MainWindow.PresetPercent(Math.Floor(areaWidth / 4));
+                Check(Math.Abs(w.Width - Math.Floor(areaWidth / 4)) < 1 &&
+                    Math.Abs(Find<Grid>("Shell").LayoutTransform.Value.M11 - quarter / 100d) < .001 &&
+                    Library.Load<Library>("library.json").UiPercent == quarter,
+                    $"one-quarter preset sizes the window and scales the layout to {quarter}%");
+                typeof(MainWindow).GetField("halfShift", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(w, true);
+                Call("HalfWindow", w, new RoutedEventArgs());
+                await Task.Delay(250);
+                Check(Math.Abs(w.Width - Math.Floor(areaWidth / 2)) < 1 &&
+                    Math.Abs(w.Left - (SystemParameters.WorkArea.Left + SystemParameters.WorkArea.Width - w.Width)) < 1,
+                    "shift-click half-screen button docks to the right edge");
+                Call("HalfWindow", w, new RoutedEventArgs());
+                await Task.Delay(250);
+                Check(Math.Abs(w.Width - Math.Floor(areaWidth / 2)) < 1 &&
+                    Math.Abs(w.Left - SystemParameters.WorkArea.Left) < 1,
+                    "click half-screen button docks to the left edge");
+                w.WindowState = WindowState.Normal;
+                w.Opacity = 1;
+                w.Left = -5000; w.Top = 0;
+                Call("ApplyScale", 100);
+                w.Width = 1707; w.Height = 1018;
+                await Task.Delay(200);
+                w.Width = 853; w.Height = 1018;
+                Call("ApplyScale", 90);
+                await Task.Delay(350);
+                Shot("Third");
+                w.Width = 640; w.Height = 1018;
+                Call("ApplyScale", 70);
+                await Task.Delay(350);
+                Shot("Quarter");
+                Call("ApplyScale", 100);
+                w.Width = 1707; w.Height = 1018;
+                await Task.Delay(150);
             }
             catch (Exception e) { error = e; }
             finally { w.Close(); }

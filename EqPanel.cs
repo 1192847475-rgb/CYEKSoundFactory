@@ -16,9 +16,11 @@ public partial class MainWindow
             dial.Cursor = Cursors.SizeNS;
             dial.ToolTip = "上下拖动、滚轮调节或双击复位";
             dial.Changed += () => SetFrequency(low, dial.Value);
+            dial.Committed += CommitRack;
         }
         Setup(LowHz, true); Setup(HighHz, false);
         Curve.Moved += SetFrequency;
+        Curve.Committed += CommitRack;
     }
     void SetFrequency(bool low, double value)
     {
@@ -58,6 +60,11 @@ public partial class MainWindow
     {
         Bypass.IsChecked = false; FxChange(sender, e);
     }
+    void EqToggle(object sender, RoutedEventArgs e)
+    {
+        EqChange(sender, e);
+        CommitRack();
+    }
     void ShowEq(object sender, RoutedEventArgs e)
     {
         bool show = EqPanel.Visibility != Visibility.Visible;
@@ -88,6 +95,7 @@ public partial class MainWindow
                 if (low) { lowSlope = db; LowOn.IsChecked = true; }
                 else { highSlope = db; HighOn.IsChecked = true; }
                 EqChange(this, e);
+                CommitRack();
             };
             menu.Items.Add(option);
         }

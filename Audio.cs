@@ -79,8 +79,9 @@ public sealed class SoundFile : IDisposable
         var file = Interlocked.Exchange(ref handle, IntPtr.Zero);
         if (file != IntPtr.Zero) sf_close(file);
     }
-    public static Clip Read(string path, IProgress<int>? progress = null)
+    public static Clip Read(string path, IProgress<int>? progress = null, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         using var file = new SoundFile(path);
         var h = file.Header;
         if (h.Channels > 2) throw new NotSupportedException("当前编辑器支持单声道和立体声。");
@@ -90,6 +91,7 @@ public sealed class SoundFile : IDisposable
         var chunk = new float[Math.Min(data.Length, 131072 * h.Channels)];
         while (count < h.Frames)
         {
+            token.ThrowIfCancellationRequested();
             int frames = (int)Math.Min(chunk.Length / h.Channels, h.Frames - count);
             int read = (int)sf_readf_float(file.handle, chunk, frames);
             if (read <= 0) break;
@@ -97,27 +99,40 @@ public sealed class SoundFile : IDisposable
             count += read;
             progress?.Report((int)(100 * count / h.Frames));
         }
+        token.ThrowIfCancellationRequested();
         if (count <= 0) throw new InvalidDataException("解码失败");
         if (count < h.Frames) Array.Resize(ref data, (int)count * h.Channels);
         return new(Path.GetFileNameWithoutExtension(path), data, h.Rate, h.Channels);
     }
-    public static float[] Peaks(string path, int bins)
+    // Returns bins * Channels peaks, channel-major: [ch0 bins..., ch1 bins..., ...].
+    // Peaks stay unnormalized so channels keep their relative level in the strip.
+    public static float[] Peaks(string path, int bins, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         using var f = new SoundFile(path);
         var h = f.Header;
-        if (h.Frames > 2_000_000 / h.Channels) return [];
-        var buffer = new float[4096 * h.Channels];
-        var peaks = new float[bins];
+        int ch = h.Channels;
+        if (ch > PeakCache.MaxChannels || h.Frames > 48_000_000 / ch) return [];
+        var buffer = new float[4096 * ch];
+        var peaks = new float[bins * ch];
         long pos = 0, n;
         while (pos < h.Frames && (n = sf_readf_float(f.handle, buffer, 4096)) > 0)
         {
-            for (int i = 0; i < n * h.Channels; i++)
+            token.ThrowIfCancellationRequested();
+            for (int i = 0; i < n; i++)
             {
-                int bin = (int)((pos + i / h.Channels) * bins / h.Frames);
-                peaks[bin] = Math.Max(peaks[bin], Math.Abs(buffer[i]));
+                int bin = (int)((pos + i) * bins / h.Frames);
+                int o = i * ch;
+                for (int c = 0; c < ch; c++)
+                {
+                    float v = Math.Abs(buffer[o + c]);
+                    int idx = c * bins + bin;
+                    if (v > peaks[idx]) peaks[idx] = v;
+                }
             }
             pos += n;
         }
+        token.ThrowIfCancellationRequested();
         return peaks;
     }
 
