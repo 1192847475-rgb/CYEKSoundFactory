@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -182,6 +182,9 @@ public partial class MainWindow
             LowOn.IsChecked = state.Eq.Low.Enabled; HighOn.IsChecked = state.Eq.High.Enabled;
             LowHz.SetValueDirect(state.Eq.Low.Hz); HighHz.SetValueDirect(state.Eq.High.Hz);
             lowSlope = state.Eq.Low.Slope; highSlope = state.Eq.High.Slope;
+            lowQ = state.Eq.Low.Q; highQ = state.Eq.High.Q;
+            if (lowQ == .71 && highQ == .71 && state.Dials.Length > 2 && state.Dials[2] != .71) lowQ = highQ = Math.Clamp(state.Dials[2], .25, 12);
+            LowQ.SetValueDirect(lowQ); HighQ.SetValueDirect(highQ);
             outputRate = state.OutputRate;
             if (outputRate > 0) OutputHz.Content = $"{outputRate / 1000d:0.##} kHz  ▾";
             if (state.Detailed) ShowEq(this, null!);

@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
@@ -78,7 +78,7 @@ class Checks
             }
             foreach (int slope in new[] { 6, 12, 24, 36, 48 })
             {
-                var eq = new Equalizer(new(true, 250, slope), new(true, 4000, slope), .71);
+                var eq = new Equalizer(new(true, 250, slope), new(true, 4000, slope));
                 foreach (int hz in new[] { 125, 1000, 8000 })
                 {
                     var tone = input with { Data = Enumerable.Range(0, 48000).Select(i => (float)(.5 * Math.Sin(2 * Math.PI * i * hz / 48000))).ToArray() };
@@ -88,6 +88,11 @@ class Checks
                     Check(Math.Abs(db - graph) < .02 && (hz == 1000 ? db > -1 : db < -slope + .3), $"EQ {slope} dB/oct @ {hz} Hz = {db:0.00} dB, curve {graph:0.00}");
                 }
             }
+            var flatEq = new Equalizer(new(true, 250, 24), new(true, 4000, 12));
+            var peakedEq = flatEq with { Low = flatEq.Low with { Q = 4 } };
+            double flatDb = Equalizer.Response(flatEq.Design(48000), 48000, 250);
+            double peakedDb = Equalizer.Response(peakedEq.Design(48000), 48000, 250);
+            Check(peakedDb > flatDb + 10, $"cut Q shapes response at cutoff ({flatDb:0.0} -> {peakedDb:0.0} dB)");
             var hits = new Clip("TwoHits", [.. input.Data[..4000], .. new float[9000], .. input.Data[..4000]], 48000, 1);
             Check(hits.Regions().Count == 2, "two one-shots");
             using (var device = new CYEKSoundFactory.Monitor())
@@ -326,7 +331,43 @@ class Checks
             var metaBack = Library.Load<Library>("metadata-test.json");
             Check(metaBack.Tags["a.wav"].SequenceEqual(new[] { "金属", "撞击" }) && metaBack.Notes["a.wav"] == "备注" && metaBack.Favorites.Contains("a.wav"), "metadata library persistence");
             Check(Updates.Order("v0.1beta") < Updates.Order("v0.1beta2") && Updates.Order("v0.1beta2") < Updates.Order("v0.1") &&
-                Updates.Order("v0.1") < Updates.Order("v0.1.1beta") && Updates.Order("v0.1.1beta") < Updates.Order("v0.2beta"), "release version ordering");
+                Updates.Order("v0.1") < Updates.Order("v0.1.1beta") && Updates.Order("v0.1.2beta") < Updates.Order("v0.2beta") &&
+                Updates.Order("v0.1.1beta") < Updates.Order("v0.1.2beta"), "release version ordering");
+            var exportHome = Directory.CreateDirectory(Path.Combine(home, "ExportClean")).FullName;
+            var oldWav = Path.Combine(exportHome, "old.wav");
+            var recentWav = Path.Combine(exportHome, "recent.wav");
+            var pinnedWav = Path.Combine(exportHome, "pinned.wav");
+            var lockedWav = Path.Combine(exportHome, "locked.wav");
+            foreach (var wavPath in new[] { oldWav, recentWav, pinnedWav, lockedWav }) SoundFile.Write(wavPath, input);
+            var nowUtc = DateTime.UtcNow;
+            File.SetLastWriteTimeUtc(oldWav, nowUtc.AddDays(-40));
+            File.SetLastWriteTimeUtc(pinnedWav, nowUtc.AddDays(-40));
+            File.SetLastWriteTimeUtc(lockedWav, nowUtc.AddDays(-40));
+            File.SetLastWriteTimeUtc(recentWav, nowUtc.AddHours(-1));
+            var cleanStore = new ExportStore();
+            var synced = ExportManager.Sync(cleanStore, [exportHome]);
+            Check(synced.Count == 4 && cleanStore.Items.Count == 4 && synced.Any(e => e.Path == oldWav), "export scan indexes existing wav files");
+            cleanStore.Items.Single(e => e.Path == pinnedWav).Pinned = true;
+            using (var hold = new FileStream(lockedWav, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                var cleaned = ExportManager.Clean(cleanStore, [exportHome], nowUtc.AddDays(-7), false);
+                Check(cleaned.Deleted == 1 && !File.Exists(oldWav) && File.Exists(recentWav) && File.Exists(pinnedWav) &&
+                    File.Exists(lockedWav) && cleaned.Locked == 1,
+                    "cleanup removes old unpinned exports, keeps recent and pinned files and skips locked files");
+            }
+            var cleanedAll = ExportManager.Clean(cleanStore, [exportHome], nowUtc, true);
+            Check(cleanedAll.Deleted == 2 && !File.Exists(recentWav) && !File.Exists(lockedWav) && File.Exists(pinnedWav) &&
+                cleanStore.Items.All(e => e.Path == pinnedWav), "clean all keeps pinned exports and removes locked files once free");
+            var freshExportLib = new Library();
+            Check(!freshExportLib.AutoCleanExports && freshExportLib.ExportRetentionDays == 30 && freshExportLib.ExportDirectory == null,
+                "auto cleanup defaults are off, 30 days and no export directory");
+            var hashA = ExportManager.Hash(input);
+            var hashB = ExportManager.Hash(input);
+            var hashC = ExportManager.Hash(stereo);
+            Check(hashA.Length == 8 && hashA == hashB && hashA != hashC &&
+                ExportManager.FileName(input, true, hashA).EndsWith($"_FX_{hashA}.wav") &&
+                ExportManager.FileName(input, false, hashA).EndsWith($"_Clip_{hashA}.wav"), "export content hash and names are deterministic");
+            Library.Store("exports.json", new ExportStore());
             var install = Directory.CreateDirectory(Path.Combine(home, "Installed")).FullName;
             var update = Directory.CreateDirectory(Path.Combine(home, "Update")).FullName;
             foreach (var name in Updates.Files)
@@ -447,7 +488,7 @@ class Checks
                 var allEntries = (System.Collections.ICollection)typeof(MainWindow).GetField("entries", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(w)!;
                 Check(folders.TranslatePoint(new Point(), Find<DockPanel>("Side")).Y <= 56 && Find<TextBlock>("TotalFiles").Text == allEntries.Count.ToString("N0"), "one-row library count and compact folder header");
                 Shot("Preview");
-                object? Call(string method, params object[] args) => typeof(MainWindow).GetMethod(method, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(w, args);
+                object? Call(string method, params object[] args) => typeof(MainWindow).GetMethod(method, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)!.Invoke(w, args);
                 var launches = new List<System.Diagnostics.ProcessStartInfo>();
                 typeof(MainWindow).GetField("explorerLaunch", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                     .SetValue(w, (Action<System.Diagnostics.ProcessStartInfo>)(p => launches.Add(p)));
@@ -507,14 +548,69 @@ class Checks
                 Check(rack.Audio != null && rack.Audio.Data.SequenceEqual(cut.Data), "send selection to rack");
                 var pitch = Engine.Render(cut, new(PitchCents: 300, Time: 1.1));
                 Check(pitch.Data.All(float.IsFinite) && pitch.Data.Any(x => Math.Abs(x) > .001), "pitch actual sample");
-                var dry = ShellPath(MainWindow.ExportForDrag(cut, false));
-                Check(SoundFile.Read(dry).Frames == cut.Frames, "CF_HDROP dry selection");
+                var lib = (Library)typeof(MainWindow).GetField("library", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(w)!;
+                var notices = new List<string>();
+                string? pickerResult = null;
+                typeof(MainWindow).GetField("exportNotice", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .SetValue(w, (Action<string>)(m => notices.Add(m)));
+                typeof(MainWindow).GetField("exportDirectoryPicker", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .SetValue(w, (Func<string?, string?>)(_ => pickerResult));
+                lib.ExportDirectory = null;
+                Check(!(bool)Call("EnsureExportDirectory")! && notices.Count == 1 && notices[0].Contains("还没有设置") &&
+                    Find<TextBlock>("Status").Text.Contains("无法拖出 WAV"),
+                    "drag export without a chosen directory is blocked and reminds the user");
+                bool refused = false;
+                try { Call("ExportForDrag", cut, false); }
+                catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException is InvalidOperationException) { refused = true; }
+                Check(refused, "export is refused when no export directory is set");
+                var exportDir = Directory.CreateDirectory(Path.Combine(home, "Exports-Test")).FullName;
+                pickerResult = exportDir;
+                Check((bool)Call("EnsureExportDirectory")! && lib.ExportDirectory == exportDir &&
+                    Library.Load<Library>("library.json").ExportDirectory == exportDir && notices.Count == 2 &&
+                    Find<TextBlock>("Status").Text.Contains("拖出目录"),
+                    "choosing an export directory is persisted and used");
+                Check((bool)Call("EnsureExportDirectory")! && notices.Count == 2, "a configured export directory skips the reminder");
+                var dry = ShellPath((DataObject)Call("ExportForDrag", cut, false)!);
+                Check(string.Equals(Path.GetDirectoryName(dry), exportDir, StringComparison.OrdinalIgnoreCase) &&
+                    Path.GetFileName(dry) == ExportManager.FileName(cut, false, ExportManager.Hash(cut)) &&
+                    SoundFile.Read(dry).Frames == cut.Frames,
+                    "CF_HDROP dry selection is a hashed WAV in the export directory");
+                var dryAgain = ShellPath((DataObject)Call("ExportForDrag", cut, false)!);
+                Check(dryAgain == dry && Directory.GetFiles(exportDir, "*.wav").Length == 1, "re-exporting the same result reuses the hashed WAV");
+                var sameFx = ShellPath((DataObject)Call("ExportForDrag", cut, true)!);
+                Check(sameFx == dry && Directory.GetFiles(exportDir, "*.wav").Length == 1, "identical Clip and FX output share one WAV");
+                var cancelClip = new Clip("临时取消", [.1f, .2f, .3f, .4f], 48000, 1);
+                var cancelPath = ShellPath((DataObject)Call("ExportForDrag", cancelClip, false)!);
+                Check(File.Exists(cancelPath), "new export is written before the drag starts");
+                Call("FinishDrag", false);
+                Check(!File.Exists(cancelPath) && Directory.GetFiles(exportDir, "*.wav").Length == 1,
+                    "cancelled drag removes the file it just created");
+                var keptPath = ShellPath((DataObject)Call("ExportForDrag", cancelClip, false)!);
+                Call("FinishDrag", true);
+                Check(File.Exists(keptPath), "completed external drag keeps the exported WAV");
                 var reverse = Find<System.Windows.Controls.Primitives.ToggleButton>("Reverse");
                 reverse.IsChecked = true; reverse.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(400);
                 Check(rack.Audio!.Data[0] == cut.Data[^cut.Channels], "reverse UI");
-                var wet = SoundFile.Read(ShellPath(MainWindow.ExportForDrag(rack.Audio, true)));
+                var wet = SoundFile.Read(ShellPath((DataObject)Call("ExportForDrag", rack.Audio, true)!));
                 Check(wet.Frames == cut.Frames && Math.Abs(wet.Data[100] - rack.Audio.Data[100]) < .000001, "CF_HDROP wet WAV");
+                bool exportDialogSeen = false;
+                var exportPanelTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(280) };
+                exportPanelTimer.Tick += (_, _) =>
+                {
+                    exportPanelTimer.Stop();
+                    var dlg = app.Windows.OfType<Window>().Single(x => x != w && x.Title == "拖出文件管理");
+                    dlg.UpdateLayout();
+                    var shot = new RenderTargetBitmap((int)dlg.ActualWidth, (int)dlg.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                    shot.Render(dlg);
+                    var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(shot));
+                    using (var output = File.Create("ExportManager.png")) enc.Save(output);
+                    exportDialogSeen = dlg.ActualWidth >= 680 && dlg.ActualHeight >= 600;
+                    dlg.Close();
+                };
+                exportPanelTimer.Start();
+                Call("ShowExportManager");
+                Check(exportDialogSeen, "export manager dialog opens with storage overview");
                 Shot("Factory");
                 var previewPitch = Find<Dial>("PreviewPitch");
                 var rackPitch = (Dial)Find<System.Windows.Controls.Primitives.UniformGrid>("TimeDials").Children[0];
@@ -535,6 +631,19 @@ class Checks
                 EnableCut("LowOn", true); EnableCut("HighOn", true);
                 await Task.Delay(400);
                 Check(rack.Audio != null && !rack.Audio.Data.SequenceEqual(cut.Data) && Find<EqGraph>("Curve").IsVisible, "dual EQ panel");
+                var lowQ = Find<DragValue>("LowQ");
+                var highQ = Find<DragValue>("HighQ");
+                Check(lowQ.IsVisible && highQ.IsVisible && lowQ.Value == .71 && highQ.Value == .71 && lowQ.Format(lowQ.Value) == "Q 0.71" && highQ.Format(highQ.Value) == "Q 0.71", "dual EQ panel shows Q values for both cuts");
+                var beforeQ = rack.Audio!.Data;
+                var resonanceKnob = (Dial)Find<System.Windows.Controls.Primitives.UniformGrid>("FilterDials").Children[1];
+                resonanceKnob.SetValueDirect(3); Call("SyncCutQFromKnob"); Call("EqChange", w, new RoutedEventArgs());
+                await Task.Delay(400);
+                var syncedEq = (Equalizer)Call("CurrentEq")!;
+                Check(lowQ.Value == 3 && highQ.Value == 3 && syncedEq.Low.Q == 3 && syncedEq.High.Q == 3 && rack.Audio != null && !rack.Audio.Data.SequenceEqual(beforeQ), "resonance knob drives both cut Q values");
+                Call("SetCutQ", true, 4.0);
+                await Task.Delay(400);
+                var tunedEq = (Equalizer)Call("CurrentEq")!;
+                Check(tunedEq.Low.Q == 4 && tunedEq.High.Q == 3 && lowQ.Value == 4 && highQ.Value == 3, "dual EQ panel adjusts low and high Q independently");
                 Shot("EQ");
                 var audioBefore = rack.Audio!.Data;
                 rack.SelectRegion(.1, .7);
@@ -544,7 +653,7 @@ class Checks
                 Call("PrepareResume");
                 await (Task)Call("RestoreSession")!;
                 await Task.Delay(450);
-                Check(rack.Audio!.Data.SequenceEqual(audioBefore) && rack.A == .1 && rack.B == .7 && reverse.IsChecked == true, "update restores input, EQ, reversal and selection");
+                Check(rack.Audio!.Data.SequenceEqual(audioBefore) && rack.A == .1 && rack.B == .7 && reverse.IsChecked == true && Find<DragValue>("LowQ").Value == 4 && Find<DragValue>("HighQ").Value == 3, "update restores input, EQ (including cut Q), reversal and selection");
                 Check(File.Exists(Path.Combine(home, "UpdateBackup", "library.json")), "library backed up before update");
                 rack.Reset();
                 w.Width = 853; w.Height = 1018; await Task.Delay(350); Shot("HalfEQ");
@@ -891,6 +1000,12 @@ class Checks
                 Call("FlipTopmost");
                 Check(Library.Load<Library>("library.json").AlwaysOnTop && (w.Topmost || externalCover),
                     "layout menu toggle restores always-on-top");
+                var yieldField = typeof(MainWindow).GetField("yieldTopmost", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+                Call("YieldTopmostForExplorer");
+                Check(!w.Topmost && (bool)yieldField.GetValue(w)!, "opening file explorer yields always-on-top so the located folder is visible");
+                Call("CancelTopmostYield");
+                await Task.Delay(80);
+                Check(!(bool)yieldField.GetValue(w)! && (w.Topmost || externalCover), "always-on-top resumes after file explorer");
                 w.Opacity = 0;
                 double areaWidth = SystemParameters.WorkArea.Width, areaHeight = SystemParameters.WorkArea.Height;
                 Call("SetWindowFraction", 1 / 3d);

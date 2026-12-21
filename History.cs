@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 
 namespace CYEKSoundFactory;
 
@@ -88,6 +88,8 @@ public partial class MainWindow
             LowOn.IsChecked = state.Eq.Low.Enabled; HighOn.IsChecked = state.Eq.High.Enabled;
             LowHz.SetValueDirect(state.Eq.Low.Hz); HighHz.SetValueDirect(state.Eq.High.Hz);
             lowSlope = state.Eq.Low.Slope; highSlope = state.Eq.High.Slope;
+            lowQ = state.Eq.Low.Q; highQ = state.Eq.High.Q;
+            LowQ.SetValueDirect(lowQ); HighQ.SetValueDirect(highQ);
             outputRate = state.OutputRate;
             OutputHz.Content = outputRate == 0 ? "原采样率  ▾" : $"{outputRate / 1000d:0.##} kHz  ▾";
             if (state.A > 0 || state.B < 1) Output.SelectRegion(state.A, state.B); else Output.Reset();

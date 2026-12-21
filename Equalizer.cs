@@ -5,10 +5,10 @@ using System.Windows.Media;
 
 namespace CYEKSoundFactory;
 
-public record Cut(bool Enabled, double Hz, int Slope);
-public record Equalizer(Cut Low, Cut High, double Resonance)
+public record Cut(bool Enabled, double Hz, int Slope, double Q = .71);
+public record Equalizer(Cut Low, Cut High)
 {
-    public static Equalizer Flat => new(new(false, 80, 24), new(false, 12000, 12), .71);
+    public static Equalizer Flat => new(new(false, 80, 24), new(false, 12000, 12));
     public static double Limit(int rate) => Math.Min(20000, .47 * rate);
 
     // Bilinear-transform Butterworth sections. The plot evaluates these same coefficients.
@@ -28,7 +28,7 @@ public record Equalizer(Cut Low, Cut High, double Resonance)
             for (int i = 0; i < order / 2; i++)
             {
                 double q = .5 / Math.Cos(Math.PI * (2 * i + 1) / (2 * order));
-                if (i == order / 2 - 1) q *= Resonance / .71;
+                if (i == order / 2 - 1) q *= cut.Q / .71;
                 double norm = 1 / (1 + k / q + k * k);
                 double b = (highPass ? 1 : k * k) * norm;
                 sections.Add(new(b, (highPass ? -2 : 2) * b, b, 2 * (k * k - 1) * norm, (1 - k / q + k * k) * norm));

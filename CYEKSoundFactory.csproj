@@ -7,8 +7,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <ApplicationIcon>Factory.ico</ApplicationIcon>
-    <Version>0.1.1-beta</Version>
-    <InformationalVersion>v0.1.1beta</InformationalVersion>
+    <Version>0.1.2-beta</Version>
+    <InformationalVersion>v0.1.2beta</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>

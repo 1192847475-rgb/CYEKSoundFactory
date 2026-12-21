@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -776,8 +776,13 @@ public partial class MainWindow
     {
         var info = new ProcessStartInfo("explorer.exe", arguments) { UseShellExecute = true };
         if (explorerLaunch != null) { explorerLaunch(info); return; }
-        try { Process.Start(info); }
-        catch (Exception ex) { Status.Text = "无法打开文件资源管理器  " + ex.Message; }
+        try
+        {
+            // A topmost editor would cover the newly opened Explorer window.
+            YieldTopmostForExplorer();
+            Process.Start(info);
+        }
+        catch (Exception ex) { CancelTopmostYield(); Status.Text = "无法打开文件资源管理器  " + ex.Message; }
     }
     void ExploreFolderKey(string key)
     {

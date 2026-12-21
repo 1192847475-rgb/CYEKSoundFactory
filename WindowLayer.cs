@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Text;
 
 namespace CYEKSoundFactory;
@@ -49,6 +49,13 @@ public static class WindowLayer
     }
 
     public static nint ForegroundWindow() => GetForegroundWindow();
+    public static bool IsExplorerWindow(nint window)
+    {
+        if (window == 0 || !IsWindowVisible(window)) return false;
+        var name = new StringBuilder(64);
+        _ = GetClassName(window, name, name.Capacity);
+        return name.ToString() is "CabinetWClass" or "ExploreWClass";
+    }
 
     // A visible window owned by another process (e.g. the DAW, a browser, a game).
     public static bool IsForeignWindow(nint window, nint selfWindow, int selfProcessId)

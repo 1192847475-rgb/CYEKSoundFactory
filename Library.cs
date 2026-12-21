@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO.Enumeration;
 using System.Text.Json;
 using System.Windows;
@@ -67,6 +67,9 @@ public class Library
     public bool AlwaysOnTop { get; set; } = true;
     public bool AutoUpdate { get; set; } = true;
     public int UiPercent { get; set; } = 100;
+    public string? ExportDirectory { get; set; }
+    public bool AutoCleanExports { get; set; }
+    public int ExportRetentionDays { get; set; } = 30;
     [System.Text.Json.Serialization.JsonPropertyName("AutoPreview")]
     public bool Auto { get; set; } = true;
     public double RackDb { get; set; } = -12;
@@ -99,6 +102,9 @@ public class Library
         QuickAccess = (QuickAccess ?? []).Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         Wide ??= new();
         Narrow ??= new();
+        ExportDirectory = string.IsNullOrWhiteSpace(ExportDirectory) ? null : ExportDirectory.Trim();
+        if (ExportRetentionDays <= 0) ExportRetentionDays = 30;
+        ExportRetentionDays = Math.Clamp(ExportRetentionDays, 1, 3650);
     }
     public static T Load<T>(string name) where T : new()
     {

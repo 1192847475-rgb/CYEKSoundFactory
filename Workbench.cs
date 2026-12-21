@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Microsoft.Win32;
@@ -27,7 +27,7 @@ public partial class MainWindow
         static string Cents(double x) => $"{x:+0;-0;0} 音分";
         PreviewControl(PreviewPitch, "音高", -octave, octave, 0, Cents);
         PreviewControl(PreviewSpeed, "速率", .25, 3, 1, x => $"{x:0.00}×");
-        void Add(Panel panel, string label, double min, double max, double def, double step, Func<double, string> fmt, bool log = false)
+        void Add(Panel panel, string label, double min, double max, double def, double step, Func<double, string> fmt, bool log = false, Action? prepare = null)
         {
             var dial = new Dial
             {
@@ -42,7 +42,7 @@ public partial class MainWindow
                 Tint = panel == FilterDials ? "#71D6DD" : panel == TimeDials ? "#FFB365" : "#B5A2FF",
                 ToolTip = label + "  ·  上下拖动或滚轮调节，Shift 微调，双击复位"
             };
-            dial.Reset(); dial.Changed += () => FxChange(this, null!); dial.Committed += CommitRack;
+            dial.Reset(); dial.Changed += () => { prepare?.Invoke(); FxChange(this, null!); }; dial.Committed += CommitRack;
             panel.Children.Add(dial); knobs.Add(dial);
         }
         Add(TimeDials, "音高", -octave, octave, 0, 1, Cents);
@@ -54,7 +54,8 @@ public partial class MainWindow
         }
         Add(TimeDials, "时长", .25, 4, 1, .01, x => $"{x:0.00}×", true);
         InitEq();
-        Add(FilterDials, "共振", .25, 12, .71, .01, x => $"Q {x:0.00}", true);
+        Add(FilterDials, "共振", .25, 12, .71, .01, x => $"Q {x:0.00}", true, SyncCutQFromKnob);
+        knobs[2].ToolTip = "共振 Q · 同时设置低切与高切 Q；双切 EQ 面板可分别微调";
         Add(FilterDials, "共振峰", 0, 5, 0, .05, x => x == 0 ? "OFF" : $"{" AEIOU"[Math.Clamp((int)Math.Round(x), 1, 5)]} {x:0.0}");
         Add(MixDials, "压缩", 0, 1, 0, .01, x => $"{x:0%}");
         Add(MixDials, "失真", 0, 1, 0, .01, x => $"{x:0%}");
@@ -191,6 +192,7 @@ public partial class MainWindow
         monitor[true].Loop = false;
         LowOn.IsChecked = HighOn.IsChecked = false;
         LowHz.Reset(); HighHz.Reset(); lowSlope = 24; highSlope = 12;
+        lowQ = highQ = knobs[2].Default; LowQ.Reset(); HighQ.Reset();
         outputRate = 0; OutputHz.Content = "原采样率  ▾"; OutputInfo.Text = "";
         DragRack.IsEnabled = Trim.IsEnabled = false; RackTitle.ToolTip = null;
         rackActive = false; RackTitle.Text = "";
@@ -291,36 +293,34 @@ public partial class MainWindow
         if (sender is UIElement element) element.ReleaseMouseCapture();
         Drag(sender == DragRack);
     }
-    static string Filename(Clip clip, bool rack)
-    {
-        string name = clip.Name[..Math.Min(80, clip.Name.Length)];
-        return $"{name}_{(rack ? "FX" : "Clip")}_{DateTime.Now:yyyyMMdd_HHmmss_fff}.wav";
-    }
-    public static DataObject ExportForDrag(Clip clip, bool rack)
-    {
-        Directory.CreateDirectory(Library.Renders);
-        string path = Path.Combine(Library.Renders, Filename(clip, rack));
-        SoundFile.Write(path, clip);
-        return new DataObject(DataFormats.FileDrop, new[] { path });
-    }
     void Drag(bool rack)
     {
         if (Pick(rack) is not { } clip) return;
+        if (!EnsureExportDirectory()) return;
+        bool dropped = false;
         try
         {
             var data = ExportForDrag(clip, rack);
             dragged = clip;
+            internalDrop = false;
             Status.Text = ((string[])data.GetData(DataFormats.FileDrop))[0];
-            DragDrop.DoDragDrop(rack ? DragRack : DragClip, data, DragDropEffects.Copy);
+            var effect = DragDrop.DoDragDrop(rack ? DragRack : DragClip, data, DragDropEffects.Copy);
+            dropped = effect != DragDropEffects.None;
         }
         catch (Exception ex) { Status.Text = ex.Message; }
-        finally { dragged = null; }
+        finally
+        {
+            dragged = null;
+            // A cancelled drag or a drop back into the rack leaves no new file behind.
+            FinishDrag(dropped && !internalDrop);
+            internalDrop = false;
+        }
     }
     async void SaveClick(object sender, RoutedEventArgs e)
     {
         bool rack = sender == DragRack;
         if (Pick(rack) is not { } clip) return;
-        var dialog = new SaveFileDialog { FileName = Filename(clip, rack), DefaultExt = ".wav", Filter = "PCM 24-bit WAV|*.wav", OverwritePrompt = false };
+        var dialog = new SaveFileDialog { FileName = SaveFilename(clip, rack), DefaultExt = ".wav", Filter = "PCM 24-bit WAV|*.wav", OverwritePrompt = false };
         if (dialog.ShowDialog(this) != true) return;
         try
         {
@@ -341,7 +341,7 @@ public partial class MainWindow
     {
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] files || files.FirstOrDefault(Library.Supported) is not string path) return;
         e.Handled = true;
-        if (dragged != null) { LoadRack(dragged); return; }
+        if (dragged != null) { internalDrop = true; LoadRack(dragged); return; }
         int seq = ++dropId;
         dropJob.Cancel(); dropJob = new(); var token = dropJob.Token;
         try

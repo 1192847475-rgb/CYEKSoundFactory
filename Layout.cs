@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -183,10 +183,26 @@ public partial class MainWindow
     }
 
     long blockedBehind;
+    bool yieldTopmost;
+    long yieldSince;
     void FlipTopmost()
     {
         library.AlwaysOnTop = !library.AlwaysOnTop;
         SaveLibrary();
+        SyncTopmost();
+    }
+    // File Explorer is a normal window; drop topmost until it has appeared and
+    // stays foreground so the located folder is actually visible above us.
+    void YieldTopmostForExplorer()
+    {
+        if (!library.AlwaysOnTop) return;
+        yieldTopmost = true;
+        yieldSince = Environment.TickCount64;
+        Topmost = false;
+    }
+    void CancelTopmostYield()
+    {
+        yieldTopmost = false;
         SyncTopmost();
     }
     // Keeps the editor above DAWs and other normal windows, but yields when
@@ -196,6 +212,18 @@ public partial class MainWindow
         if (!IsLoaded) return;
         var handle = new WindowInteropHelper(this).Handle;
         if (handle == 0) return;
+        if (yieldTopmost)
+        {
+            bool done = !library.AlwaysOnTop ||
+                (Environment.TickCount64 - yieldSince > 1200 && !WindowLayer.IsExplorerWindow(WindowLayer.ForegroundWindow()));
+            if (!done)
+            {
+                if (Topmost) Topmost = false;
+                blockedBehind = 0;
+                return;
+            }
+            yieldTopmost = false;
+        }
         nint foreground = 0;
         bool external = library.AlwaysOnTop && WindowLayer.ForegroundFullscreen(handle, Environment.ProcessId, out foreground);
         if (library.AlwaysOnTop && !external)

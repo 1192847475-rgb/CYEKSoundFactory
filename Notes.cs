@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 
@@ -35,11 +35,12 @@ public partial class MainWindow
         Line("CYEKSoundFactory    /    音效工厂", 16, Paint.Mint, 0);
         Line(Updates.Tag + "  测试版", 26, Paint.White);
         Line("本次更新", 15, Paint.Mint, 20);
-        Line("文件夹按层级浏览：左侧文件夹树默认折叠，点击后在右侧列表顶部显示子文件夹，双击进入下一层；列表上方「上一级」按钮（单击）或 Backspace / Alt+↑ 返回上一级；右侧进入子文件夹不会展开或改变左侧文件夹树，启动恢复或导入时会展开并选中当前浏览的文件夹；列表显示完整文件名；可在文件夹区右键新建/重命名（F2）软件内分类文件夹并拖拽归类，右侧列表的文件夹行与音效右键均可加入快速访问或定位文件夹（快速访问以文件夹为主；「定位到文件夹」用文件资源管理器打开所在文件夹，对音效会选中该文件，虚拟分类文件夹的定位项置灰；单击快捷方式仍在列表内定位）。", 14, Paint.White);
-        Line("切换到其他软件时自动暂停播放；波形白线为播放起点，黄线为播放位置；半屏按钮单击靠左、Shift 单击靠右。", 14, Paint.White);
-        Line("加工区支持撤销 / 重做（Ctrl+Z / Ctrl+Y）。素材可添加标签、备注和收藏，搜索框同时匹配标签与备注。列表新增「通道」列，波形按声道上下排列；播放缓冲加长减少卡顿，大素材库扫描更快。波形缩略图会缓存，退出时自动保存工作区并在下次启动恢复。", 14, Paint.White);
+        Line("拖出目录与文件管理：拖出 WAV 前需先在「设置 → 拖出目录…」选择保存目录；未设置时拖出会先提醒选择。拖出文件按内容哈希命名（同一样本、同样参数复用同一文件），取消拖出或拖回加工区不留下新文件。", 14, Paint.White);
+        Line("「设置 → 拖出文件管理…」可查看拖出文件数量、占用与最近使用时间，固定重要文件，按 7 天 / 30 天或全部清理（清理前二次确认、占用中的文件自动跳过，固定项受保护）；可选自动清理 7–180 天前未使用且未固定的文件（默认关闭，下次启动时执行）。", 14, Paint.White);
+        Line("双切 EQ 增加 Q 值：低切、高切各有独立 Q（0.25–12，默认 0.71，6 dB/oct 时变暗）；主界面「共振」旋钮同时设置两侧 Q，面板内可分别微调，撤销重做与工作区恢复均包含两侧 Q。", 14, Paint.White);
+        Line("定位文件夹修复：开启「始终置于 DAW 上层」时，用资源管理器打开目标前会临时让出置顶，目标窗口显示后再恢复；虚拟分类文件夹定位项继续置灰。", 14, Paint.White);
         Line("编辑与拖出", 15, Paint.Mint, 16);
-        Line("反转、音分移调、时间拉伸、双切 EQ 和动态处理。拖出选区即可生成 24 位 WAV。", 14, Paint.White);
+        Line("反转、音分移调、时间拉伸、双切 EQ（低切 / 高切各自可调频率、Q 与斜率）和动态处理。拖出选区即可生成 24 位 WAV。", 14, Paint.White);
         Line("界面与更新", 15, Paint.Mint, 16);
         Line("在「布局」中调整界面缩放。点击左上角软件名称检查 GitHub 新版本。更新前请另存加工结果。", 14, Paint.White);
         var skip = new CheckBox { Content = "以后都不提示", Foreground = Paint.White, IsChecked = library.HideNotes, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 25, 0, 15) };

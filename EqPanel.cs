@@ -7,6 +7,7 @@ namespace CYEKSoundFactory;
 public partial class MainWindow
 {
     int lowSlope, highSlope;
+    double lowQ = .71, highQ = .71;
     void InitEq()
     {
         void Setup(DragValue dial, bool low)
@@ -18,9 +19,36 @@ public partial class MainWindow
             dial.Changed += () => SetFrequency(low, dial.Value);
             dial.Committed += CommitRack;
         }
+        void SetupQ(DragValue dial, bool low)
+        {
+            dial.Min = .25; dial.Max = 12; dial.Step = .01; dial.Log = true;
+            dial.Default = .71; dial.Format = f => $"Q {f:0.00}";
+            dial.Cursor = Cursors.SizeNS;
+            dial.ToolTip = (low ? "低切" : "高切") + " Q 值 · 上下拖动、滚轮调节或双击复位（6 dB/oct 无共振）";
+            dial.Reset();
+            dial.Changed += () => SetCutQ(low, dial.Value);
+            dial.Committed += CommitRack;
+        }
         Setup(LowHz, true); Setup(HighHz, false);
+        SetupQ(LowQ, true); SetupQ(HighQ, false);
         Curve.Moved += SetFrequency;
         Curve.Committed += CommitRack;
+    }
+    void SetCutQ(bool low, double value)
+    {
+        if (input == null) return;
+        value = Math.Clamp(value, .25, 12);
+        if (low) { LowOn.IsChecked = true; lowQ = value; LowQ.SetValueDirect(value); }
+        else { HighOn.IsChecked = true; highQ = value; HighQ.SetValueDirect(value); }
+        knobs[2].SetValueDirect(value);
+        EqChange(this, null!);
+    }
+    // The Resonance knob is a macro over both cuts; the dual-cut panel can fine-tune each Q.
+    void SyncCutQFromKnob()
+    {
+        lowQ = highQ = knobs[2].Value;
+        LowQ.SetValueDirect(lowQ);
+        HighQ.SetValueDirect(highQ);
     }
     void SetFrequency(bool low, double value)
     {
@@ -45,14 +73,18 @@ public partial class MainWindow
         LowHz.Reset();
         HighHz.SetValueDirect(Math.Min(HighHz.Max, HighHz.Default));
         lowSlope = 24; highSlope = 12;
+        lowQ = highQ = knobs[2].Default;
+        LowQ.SetValueDirect(lowQ); HighQ.SetValueDirect(highQ);
     }
-    Equalizer CurrentEq() => new(new(LowOn.IsChecked == true, LowHz.Value, lowSlope),
-        new(HighOn.IsChecked == true, HighHz.Value, highSlope), knobs[2].Value);
+    Equalizer CurrentEq() => new(new(LowOn.IsChecked == true, LowHz.Value, lowSlope, lowQ),
+        new(HighOn.IsChecked == true, HighHz.Value, highSlope, highQ));
     void DrawEq()
     {
         var eq = CurrentEq();
         LowSlope.Content = $"{lowSlope} dB/oct ▾";
         HighSlope.Content = $"{highSlope} dB/oct ▾";
+        LowQ.Opacity = lowSlope > 6 ? 1 : .45;
+        HighQ.Opacity = highSlope > 6 ? 1 : .45;
         Curve.Display(eq, input!.Rate); MiniCurve.Display(eq, input.Rate);
         Curve.Opacity = MiniCurve.Opacity = Bypass.IsChecked == true ? .45 : 1;
     }

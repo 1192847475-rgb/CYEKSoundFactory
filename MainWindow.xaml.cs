@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -114,6 +114,7 @@ public partial class MainWindow : Window
             if (AppContext.GetData("TestHome") == null && !library.HideNotes) ShowNotes();
             await Rescan();
             await RestoreSession();
+            RunAutoCleanExports();
             if (AppContext.GetData("TestHome") == null && library.AutoUpdate && IsVisible) await UpdateCheck(false);
         };
         Closing += (_, _) =>
@@ -130,11 +131,7 @@ public partial class MainWindow : Window
     void Minimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     void Maximize(object sender, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     void Exit(object sender, RoutedEventArgs e) => Close();
-    void OpenRenders(object sender, RoutedEventArgs e)
-    {
-        try { Directory.CreateDirectory(Library.Renders); Process.Start(new ProcessStartInfo(Library.Renders) { UseShellExecute = true }); }
-        catch (Exception ex) { Status.Text = ex.Message; }
-    }
+    void OpenRenders(object sender, RoutedEventArgs e) => OpenExportDirectory();
     void Help(object sender, RoutedEventArgs e) => MessageBox.Show(this,
         "添加或拖入文件夹，递归扫描；左侧文件夹树默认折叠，点击文件夹后在右侧列表顶部显示其子文件夹，\n" +
         "双击子文件夹（或选中后按 Enter）进入下一层，列表只显示当前层的音效。\n" +
@@ -142,14 +139,17 @@ public partial class MainWindow : Window
         "在右侧进入子文件夹不会展开或改变左侧文件夹树；点击左侧文件夹才在右侧切换到该目录。\n" +
         "启动恢复或导入文件夹时，左侧树会展开并选中当前浏览的文件夹（文件夹本身保持折叠）。\n" +
         "文件夹区右键可新建分类文件夹；重命名 F2（真实文件夹仅改显示别名，不改磁盘）；拖拽文件夹可归类整理。\n" +
-        "右侧列表的文件夹行和音效右键均可加入快速访问或定位文件夹：「定位到文件夹」用文件资源管理器打开所在文件夹（音效会选中该文件，虚拟分类文件夹无磁盘目录）；\n" +
+        "右侧列表的文件夹行和音效右键均可加入快速访问或定位文件夹：「定位到文件夹」用文件资源管理器打开所在文件夹（音效会选中该文件，虚拟分类文件夹无磁盘目录；打开时会临时让出置顶，避免资源管理器被窗口遮住）；\n" +
         "快速访问以文件夹为主，单击快捷方式在列表中定位并在左侧树选中，右键快捷方式可用资源管理器打开；快速访问面板位于星级索引上方，可展开收纳。\n" +
         "Ctrl+F 搜索文件名、路径、标签或备注，0–5 评分，F5 刷新，↑ ↓ 换样本。\n点击行首心形收藏；按 T 或右键编辑标签与备注；顶部「♥ 收藏」只看收藏。\n「通道」列显示声道数，列表波形按声道上下排列。\n\n" +
         "两区分别控制监听、循环和位置。播放时另一边自动暂停；切换到其他软件时自动暂停。\n" +
         "点击波形定位并从此处试听，记作播放起点（白线）；黄线表示当前播放位置。滚轮缩放。\nSpace 播放 / 停止（停止后回到起点），K 暂停 / 继续，Esc 停止两边。\nP / N 选择上一段或下一段有声片段。\n拖动框选，拖边界微调，Shift 重新框选，右键恢复全段。\n从预览区右上角拖出 WAV 到 DAW 或加工区，也可按 Enter 载入。\n\n" +
-        "R 切换加工区反转，再按一次恢复。Ctrl+Z 撤销，Ctrl+Y 重做。\n上下拖动数值和旋钮，Shift 慢调，双击复位。\n调整音高和速率会写入样本，监听音量只影响试听。\n裁剪会将当前选区的效果固化为新输入，原文件不变，可撤销。\n\n" +
+        "R 切换加工区反转，再按一次恢复。Ctrl+Z 撤销，Ctrl+Y 重做。\n上下拖动数值和旋钮，Shift 慢调，双击复位。\n双切 EQ 面板两侧各有频率、Q 值与斜率；共振旋钮同时设置两侧 Q，面板内可分别微调。\n调整音高和速率会写入样本，监听音量只影响试听。\n裁剪会将当前选区的效果固化为新输入，原文件不变，可撤销。\n\n" +
         "「布局」提供全屏、半屏、三分之一屏、四分之一屏预设，自动匹配界面缩放；\n「始终置于 DAW 上层」默认开启，其他应用全屏时自动让出。\n标题栏「半屏」单击停靠左侧，按住 Shift 单击停靠右侧。\n\n" +
-        "按住拖出按钮投放 WAV，单击可另存。拖出文件会保留在\n" + Library.Renders + "\nDAW 工程可能引用这些文件，请勿直接清空。\n\n" +
+        "拖出 WAV 前需先在「设置 → 拖出目录…」选择保存目录；未设置时拖出会先提醒选择，保存位置可随时修改。\n" +
+        "拖出的文件按内容哈希命名（同一样本、同样参数复用同一文件），取消拖出或拖回加工区不会留下新文件。\n" +
+        "「设置 → 拖出文件管理…」可查看占用、固定重要文件、按 7 天 / 30 天或全部清理（清理前确认，占用中的文件自动跳过）；\n" +
+        "DAW 工程若直接引用拖出的 WAV，清理后会找不到音频，建议先把媒体复制到工程目录或设为固定。\n\n" +
         "退出时会保存当前工作区（加工输入、参数与选区），下次启动自动恢复。",
         "CYEKSoundFactory   /   操作指南");
     void VolumeChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

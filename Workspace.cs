@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -104,7 +104,7 @@ public partial class MainWindow
                 Add("添加音效文件夹…", () => AddFolder(this, e));
                 Add("刷新素材库", () => Refresh(this, e), null, "F5");
                 Add("定位搜索框", () => { Search.Focus(); Search.SelectAll(); }, null, "Ctrl+F");
-                Sep(); Add("打开拖出目录", () => OpenRenders(this, e));
+                Sep(); Add("打开拖出目录", OpenExportDirectory);
                 Add("退出", Close); break;
             case "Layout":
                 Add("全屏", () => FullWindow(this, e));
@@ -122,6 +122,16 @@ public partial class MainWindow
                 Add("选择时自动试听", () => { Auto.IsChecked = !library.Auto; AutoChanged(this, e); }, library.Auto);
                 Add("启动时检查更新", () => { library.AutoUpdate = !library.AutoUpdate; SaveLibrary(); }, library.AutoUpdate);
                 Add("启动时显示版本说明", () => { library.HideNotes = !library.HideNotes; SaveLibrary(); }, !library.HideNotes);
+                Sep();
+                Add("拖出目录…", ChooseExportDirectory);
+                Add("拖出文件管理…", ShowExportManager);
+                Add("自动清理过期拖出文件", () =>
+                {
+                    library.AutoCleanExports = !library.AutoCleanExports;
+                    SaveLibrary();
+                    if (library.AutoCleanExports)
+                        Status.Text = $"自动清理已开启：{library.ExportRetentionDays} 天前未使用且未固定的拖出文件（下次启动时执行）";
+                }, library.AutoCleanExports);
                 Sep(); Add("重置监听音量至 −12 dB", () => { Volume.Value = RackVolume.Value = -12; SaveLibrary(); }); break;
             case "About":
                 Add("版本说明   " + Updates.Tag, ShowNotes);
