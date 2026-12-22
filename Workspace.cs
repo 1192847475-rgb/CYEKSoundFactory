@@ -97,6 +97,24 @@ public partial class MainWindow
             item.Click += (_, _) => action();
             menu.Items.Add(item);
         }
+        MenuItem Sub(string title)
+        {
+            var parent = new MenuItem { Header = title, Padding = new Thickness(10, 6, 16, 6) };
+            menu.Items.Add(parent);
+            return parent;
+        }
+        void Child(MenuItem parent, string title, Action action, bool? selected = null)
+        {
+            var item = new MenuItem
+            {
+                Header = title,
+                IsCheckable = selected.HasValue,
+                IsChecked = selected == true,
+                Padding = new Thickness(10, 6, 16, 6)
+            };
+            item.Click += (_, _) => action();
+            parent.Items.Add(item);
+        }
         void Sep() => menu.Items.Add(new Separator());
         switch (button.Tag as string)
         {
@@ -104,7 +122,7 @@ public partial class MainWindow
                 Add("添加音效文件夹…", () => AddFolder(this, e));
                 Add("刷新素材库", () => Refresh(this, e), null, "F5");
                 Add("定位搜索框", () => { Search.Focus(); Search.SelectAll(); }, null, "Ctrl+F");
-                Sep(); Add("打开拖出目录", OpenExportDirectory);
+                Sep(); Add("打开拖出目录", OpenModeDirectory);
                 Add("退出", Close); break;
             case "Layout":
                 Add("全屏", () => FullWindow(this, e));
@@ -123,15 +141,13 @@ public partial class MainWindow
                 Add("启动时检查更新", () => { library.AutoUpdate = !library.AutoUpdate; SaveLibrary(); }, library.AutoUpdate);
                 Add("启动时显示版本说明", () => { library.HideNotes = !library.HideNotes; SaveLibrary(); }, !library.HideNotes);
                 Sep();
-                Add("拖出目录…", ChooseExportDirectory);
-                Add("拖出文件管理…", ShowExportManager);
-                Add("自动清理过期拖出文件", () =>
-                {
-                    library.AutoCleanExports = !library.AutoCleanExports;
-                    SaveLibrary();
-                    if (library.AutoCleanExports)
-                        Status.Text = $"自动清理已开启：{library.ExportRetentionDays} 天前未使用且未固定的拖出文件（下次启动时执行）";
-                }, library.AutoCleanExports);
+                var modes = Sub("存放模式");
+                Child(modes, "REAPER 模式", () => SetExportMode(ExportModes.Reaper), library.ExportMode == ExportModes.Reaper);
+                Child(modes, "固定存放模式", () => SetExportMode(ExportModes.Fixed), library.ExportMode == ExportModes.Fixed);
+                Child(modes, "项目模式", () => SetExportMode(ExportModes.Project), library.ExportMode == ExportModes.Project);
+                Add("固定存放模式设置…", ShowFixedModeSettings);
+                Add("项目模式设置…", ShowProjectModeSettings);
+                Add("REAPER 模式设置…", ShowReaperModeSettings);
                 Sep(); Add("重置监听音量至 −12 dB", () => { Volume.Value = RackVolume.Value = -12; SaveLibrary(); }); break;
             case "About":
                 Add("版本说明   " + Updates.Tag, ShowNotes);

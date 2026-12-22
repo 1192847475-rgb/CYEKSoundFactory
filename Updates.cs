@@ -13,7 +13,7 @@ public record Release(string Tag, string File, string Digest, long Bytes);
 public static class Updates
 {
     public const string Repo = "1192847475-rgb/CYEKSoundFactory";
-    public const string Tag = "v0.1.2beta";
+    public const string Tag = "v0.1.3beta";
     public const string ProgramName = "CYEKSoundFactory.exe";
     const long Limit = 128L * 1024 * 1024;
     static readonly HttpClient web = new() { Timeout = TimeSpan.FromMinutes(4) };

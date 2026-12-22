@@ -296,7 +296,7 @@ public partial class MainWindow
     void Drag(bool rack)
     {
         if (Pick(rack) is not { } clip) return;
-        if (!EnsureExportDirectory()) return;
+        if (!EnsureExportTarget()) return;
         bool dropped = false;
         try
         {

@@ -46,6 +46,101 @@ public class VirtualFolder
     public string? Parent { get; set; }
 }
 
+public static class ExportModes
+{
+    public const string Fixed = "fixed", Project = "project", Reaper = "reaper";
+    public static string Parse(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        Project => Project,
+        Reaper => Reaper,
+        _ => Fixed
+    };
+    public static string Label(string? mode) => Parse(mode) switch
+    {
+        Project => "项目模式",
+        Reaper => "REAPER 模式",
+        _ => "固定存放模式"
+    };
+}
+
+// One managed drag-out folder for 固定存放模式. AutoClean controls whether
+// auto-cleanup (and "清理勾选位置") includes this folder.
+public sealed class ExportLocation
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Path { get; set; } = "";
+    public bool AutoClean { get; set; } = true;
+}
+
+public static class ExportStorage
+{
+    public static string NormPath(string path)
+    {
+        var trimmed = path.Trim();
+        try { return Path.GetFullPath(trimmed); } catch { return trimmed; }
+    }
+    static string Key(string path) => Path.TrimEndingDirectorySeparator(NormPath(path)).ToLowerInvariant();
+    // Equal directories or one containing the other share disk space; keep
+    // fixed locations and the free project folder strictly disjoint.
+    public static bool Overlaps(string a, string b)
+    {
+        string x = Key(a), y = Key(b);
+        if (x.Length == 0 || y.Length == 0) return false;
+        if (x == y) return true;
+        return x.StartsWith(y + "\\", StringComparison.Ordinal) || y.StartsWith(x + "\\", StringComparison.Ordinal);
+    }
+    public static ExportLocation? CurrentFixed(Library library) =>
+        library.ExportLocations.FirstOrDefault(l => l.Id == library.CurrentExportLocation) ?? library.ExportLocations.FirstOrDefault();
+    public static string FolderName(string path)
+    {
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(NormPath(path)));
+        return string.IsNullOrWhiteSpace(name) ? NormPath(path) : name;
+    }
+    public static string? ProjectConflict(Library library, string path)
+    {
+        var hit = library.ExportLocations.FirstOrDefault(l => Overlaps(l.Path, path));
+        return hit == null ? null : $"该目录与固定存放模式的位置「{(string.IsNullOrWhiteSpace(hit.Name) ? FolderName(hit.Path) : hit.Name)}」重叠，请切换固定存放模式或选择其他目录。";
+    }
+    public static string? FixedConflict(Library library, string path)
+    {
+        if (!string.IsNullOrWhiteSpace(library.ProjectDirectory) && Overlaps(library.ProjectDirectory, path))
+            return "该目录与项目模式的当前目录重叠，请切换项目模式或选择其他目录。";
+        return null;
+    }
+    public static ExportLocation AddFixed(Library library, string path, string? name = null)
+    {
+        string full = NormPath(path);
+        var existing = library.ExportLocations.FirstOrDefault(l => string.Equals(Key(l.Path), Key(full), StringComparison.Ordinal));
+        if (existing != null) return existing;
+        var location = new ExportLocation
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Name = string.IsNullOrWhiteSpace(name) ? FolderName(full) : name.Trim(),
+            Path = full,
+            AutoClean = true
+        };
+        library.ExportLocations.Add(location);
+        if (string.IsNullOrWhiteSpace(library.CurrentExportLocation) || !library.ExportLocations.Any(l => l.Id == library.CurrentExportLocation))
+            library.CurrentExportLocation = location.Id;
+        return location;
+    }
+    public static void RemoveFixed(Library library, ExportLocation location)
+    {
+        library.ExportLocations.Remove(location);
+        if (library.CurrentExportLocation == location.Id)
+            library.CurrentExportLocation = library.ExportLocations.FirstOrDefault()?.Id;
+    }
+    public static void RememberProjectDirectory(Library library, string path)
+    {
+        string full = NormPath(path);
+        library.ProjectDirectory = full;
+        library.ProjectHistory.RemoveAll(p => string.Equals(Key(p), Key(full), StringComparison.Ordinal));
+        library.ProjectHistory.Insert(0, full);
+        if (library.ProjectHistory.Count > 12) library.ProjectHistory.RemoveRange(12, library.ProjectHistory.Count - 12);
+    }
+}
+
 public class Library
 {
     public static readonly string Home = AppContext.GetData("TestHome") as string ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CYEKSoundFactory");
@@ -67,7 +162,14 @@ public class Library
     public bool AlwaysOnTop { get; set; } = true;
     public bool AutoUpdate { get; set; } = true;
     public int UiPercent { get; set; } = 100;
+    // Legacy single drag-out directory (migrated into ExportLocations).
     public string? ExportDirectory { get; set; }
+    public string ExportMode { get; set; } = ExportModes.Fixed;
+    public List<ExportLocation> ExportLocations { get; set; } = [];
+    public string? CurrentExportLocation { get; set; }
+    public string? ProjectDirectory { get; set; }
+    public List<string> ProjectHistory { get; set; } = [];
+    public string? ReaperResourceDir { get; set; }
     public bool AutoCleanExports { get; set; }
     public int ExportRetentionDays { get; set; } = 30;
     [System.Text.Json.Serialization.JsonPropertyName("AutoPreview")]
@@ -102,7 +204,40 @@ public class Library
         QuickAccess = (QuickAccess ?? []).Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         Wide ??= new();
         Narrow ??= new();
-        ExportDirectory = string.IsNullOrWhiteSpace(ExportDirectory) ? null : ExportDirectory.Trim();
+        ExportMode = ExportModes.Parse(ExportMode);
+        ExportDirectory = string.IsNullOrWhiteSpace(ExportDirectory) ? null : ExportStorage.NormPath(ExportDirectory);
+        var locations = new List<ExportLocation>();
+        foreach (var item in ExportLocations ?? [])
+        {
+            if (item == null || string.IsNullOrWhiteSpace(item.Path)) continue;
+            item.Path = ExportStorage.NormPath(item.Path);
+            if (locations.Any(l => string.Equals(l.Path, item.Path, StringComparison.OrdinalIgnoreCase))) continue;
+            if (string.IsNullOrWhiteSpace(item.Id)) item.Id = Guid.NewGuid().ToString("N");
+            if (string.IsNullOrWhiteSpace(item.Name)) item.Name = ExportStorage.FolderName(item.Path);
+            item.Name = item.Name.Trim();
+            locations.Add(item);
+        }
+        ExportLocations = locations;
+        // Older versions stored one ExportDirectory; adopt it as the first managed location.
+        if (ExportLocations.Count == 0 && ExportDirectory != null)
+        {
+            ExportLocations.Add(new ExportLocation
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Name = ExportStorage.FolderName(ExportDirectory),
+                Path = ExportDirectory,
+                AutoClean = true
+            });
+            CurrentExportLocation = ExportLocations[0].Id;
+        }
+        ExportDirectory = null;
+        if (ExportLocations.Count > 0 && !ExportLocations.Any(l => l.Id == CurrentExportLocation))
+            CurrentExportLocation = ExportLocations[0].Id;
+        if (ExportLocations.Count == 0) CurrentExportLocation = null;
+        ProjectDirectory = string.IsNullOrWhiteSpace(ProjectDirectory) ? null : ExportStorage.NormPath(ProjectDirectory);
+        ProjectHistory = (ProjectHistory ?? []).Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(ExportStorage.NormPath).Distinct(StringComparer.OrdinalIgnoreCase).Take(12).ToList();
+        ReaperResourceDir = string.IsNullOrWhiteSpace(ReaperResourceDir) ? null : ExportStorage.NormPath(ReaperResourceDir);
         if (ExportRetentionDays <= 0) ExportRetentionDays = 30;
         ExportRetentionDays = Math.Clamp(ExportRetentionDays, 1, 3650);
     }

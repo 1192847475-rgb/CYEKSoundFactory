@@ -332,7 +332,8 @@ class Checks
             Check(metaBack.Tags["a.wav"].SequenceEqual(new[] { "金属", "撞击" }) && metaBack.Notes["a.wav"] == "备注" && metaBack.Favorites.Contains("a.wav"), "metadata library persistence");
             Check(Updates.Order("v0.1beta") < Updates.Order("v0.1beta2") && Updates.Order("v0.1beta2") < Updates.Order("v0.1") &&
                 Updates.Order("v0.1") < Updates.Order("v0.1.1beta") && Updates.Order("v0.1.2beta") < Updates.Order("v0.2beta") &&
-                Updates.Order("v0.1.1beta") < Updates.Order("v0.1.2beta"), "release version ordering");
+                Updates.Order("v0.1.1beta") < Updates.Order("v0.1.2beta") && Updates.Order("v0.1.2beta") < Updates.Order("v0.1.3beta") &&
+                Updates.Order("v0.1.3beta") < Updates.Order("v0.2beta"), "release version ordering");
             var exportHome = Directory.CreateDirectory(Path.Combine(home, "ExportClean")).FullName;
             var oldWav = Path.Combine(exportHome, "old.wav");
             var recentWav = Path.Combine(exportHome, "recent.wav");
@@ -359,8 +360,101 @@ class Checks
             Check(cleanedAll.Deleted == 2 && !File.Exists(recentWav) && !File.Exists(lockedWav) && File.Exists(pinnedWav) &&
                 cleanStore.Items.All(e => e.Path == pinnedWav), "clean all keeps pinned exports and removes locked files once free");
             var freshExportLib = new Library();
-            Check(!freshExportLib.AutoCleanExports && freshExportLib.ExportRetentionDays == 30 && freshExportLib.ExportDirectory == null,
-                "auto cleanup defaults are off, 30 days and no export directory");
+            Check(!freshExportLib.AutoCleanExports && freshExportLib.ExportRetentionDays == 30 && freshExportLib.ExportDirectory == null &&
+                freshExportLib.ExportMode == ExportModes.Fixed && freshExportLib.ExportLocations.Count == 0,
+                "auto cleanup defaults are off, 30 days, fixed mode and no fixed location");
+            var legacyFixedDir = Directory.CreateDirectory(Path.Combine(home, "LegacyFixed")).FullName;
+            var legacyLib = new Library { ExportDirectory = legacyFixedDir };
+            legacyLib.Normalize();
+            Check(legacyLib.ExportLocations.Count == 1 && legacyLib.ExportLocations[0].Path == legacyFixedDir &&
+                legacyLib.ExportLocations[0].Name == "LegacyFixed" && legacyLib.ExportLocations[0].AutoClean &&
+                legacyLib.CurrentExportLocation == legacyLib.ExportLocations[0].Id && legacyLib.ExportDirectory == null,
+                "legacy export directory migrates into the first fixed location");
+            var locA = Directory.CreateDirectory(Path.Combine(home, "LocA")).FullName;
+            var locB = Directory.CreateDirectory(Path.Combine(home, "LocB")).FullName;
+            var nestedLoc = Path.Combine(locA, "nested");
+            var multiLib = new Library();
+            var fixedA = ExportStorage.AddFixed(multiLib, locA, "A");
+            var fixedB = ExportStorage.AddFixed(multiLib, locB, "B");
+            fixedB.AutoClean = false;
+            var checkedDirs = ExportManager.CheckedDirectories(multiLib);
+            var managedDirs = ExportManager.ManagedDirectories(multiLib);
+            Check(multiLib.CurrentExportLocation == fixedA.Id && checkedDirs.Contains(locA) && !checkedDirs.Contains(locB) &&
+                managedDirs.Contains(locA) && managedDirs.Contains(locB) && ExportStorage.Overlaps(locA, nestedLoc) &&
+                !ExportStorage.Overlaps(locA, locB) && ExportStorage.FolderName(locB) == "LocB",
+                "fixed locations track checked cleanup scope and overlap rules");
+            multiLib.ProjectDirectory = nestedLoc;
+            Check(ExportStorage.ProjectConflict(multiLib, nestedLoc) is { } c1 && c1.Contains("固定存放模式") &&
+                ExportStorage.ProjectConflict(multiLib, Path.GetDirectoryName(locA)!) is { } c2 && c2.Contains("固定存放模式") &&
+                ExportStorage.ProjectConflict(multiLib, Path.Combine(home, "FreeProject")) == null && ExportStorage.FixedConflict(multiLib, nestedLoc) is { } c3 && c3.Contains("项目模式") &&
+                ExportStorage.FixedConflict(multiLib, Path.Combine(home, "FreeFixed")) == null,
+                "fixed and project folders block equal, parent and child overlaps in both directions");
+            var historyLib = new Library();
+            for (int i = 0; i < 15; i++) ExportStorage.RememberProjectDirectory(historyLib, Path.Combine(home, "Proj", i.ToString()));
+            ExportStorage.RememberProjectDirectory(historyLib, Path.Combine(home, "Proj", "14"));
+            Check(historyLib.ProjectDirectory == Path.Combine(home, "Proj", "14") && historyLib.ProjectHistory.Count == 12 &&
+                historyLib.ProjectHistory[0] == Path.Combine(home, "Proj", "14") &&
+                historyLib.ProjectHistory.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 12,
+                "project directory history deduplicates and keeps the latest twelve entries");
+            var reaperFixtureDir = Directory.CreateDirectory(Path.Combine(home, "RBridge")).FullName;
+            var reaperFixtureMedia = Directory.CreateDirectory(Path.Combine(reaperFixtureDir, "Media")).FullName;
+            var reaperFixtureProject = Path.Combine(reaperFixtureDir, "song.rpp");
+            var nowSec = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            File.WriteAllText(ReaperBridge.BridgeFile, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                time = nowSec,
+                active = reaperFixtureProject,
+                projects = new[]
+                {
+                    new { path = reaperFixtureProject, name = "song", dir = reaperFixtureDir, media = reaperFixtureMedia, saved = true, files = new[] { "A_FX_12345678.wav" } }
+                }
+            }));
+            var parsedBridge = ReaperBridge.Read();
+            Check(parsedBridge != null && parsedBridge.Active == reaperFixtureProject && parsedBridge.Projects.Count == 1 &&
+                parsedBridge.Projects[0].MediaDirectory == reaperFixtureMedia && parsedBridge.Projects[0].References("a_fx_12345678.wav") &&
+                ReaperBridge.IsFresh(parsedBridge, nowSec) && !ReaperBridge.IsFresh(parsedBridge, nowSec + 30),
+                "reaper bridge JSON exposes projects, media directory and heartbeat freshness");
+            var savedRunning = ReaperBridge.RunningOverride;
+            ReaperBridge.RunningOverride = () => true;
+            var bridgeDetect = ReaperBridge.Detect(new Library { ReaperResourceDir = Path.Combine(home, "NoReaper") });
+            Check(bridgeDetect.Running && bridgeDetect.Fresh && bridgeDetect.Connected && bridgeDetect.Active?.DisplayName == "song" &&
+                bridgeDetect.MediaDirectory == reaperFixtureMedia, "reaper detection exposes the active project media directory");
+            File.WriteAllText(ReaperBridge.BridgeFile, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                time = nowSec,
+                active = "",
+                projects = new[] { new { path = "", name = "", dir = "", media = "", saved = false, files = Array.Empty<string>() } }
+            }));
+            var unsavedDetect = ReaperBridge.Detect(new Library { ReaperResourceDir = Path.Combine(home, "NoReaper") });
+            Check(!unsavedDetect.Connected && unsavedDetect.Message.Contains("尚未保存"), "unsaved active REAPER project is detected");
+            ReaperBridge.RunningOverride = savedRunning;
+            var resDir = Directory.CreateDirectory(Path.Combine(home, "ReaperResource")).FullName;
+            Directory.CreateDirectory(Path.Combine(resDir, "Scripts"));
+            File.WriteAllText(Path.Combine(resDir, "Scripts", "__startup.lua"), "local existing = 1\n");
+            ReaperBridge.Install(resDir);
+            ReaperBridge.Install(resDir);
+            var startupText = File.ReadAllText(Path.Combine(resDir, "Scripts", "__startup.lua"));
+            var bridgeLuaText = File.ReadAllText(Path.Combine(resDir, "Scripts", ReaperBridge.BridgeFileName));
+            Check(ReaperBridge.IsInstalled(resDir) && startupText.Contains("local existing = 1") &&
+                System.Text.RegularExpressions.Regex.Matches(startupText, "CYEK Sound Factory REAPER bridge >>>").Count == 1 &&
+                bridgeLuaText.Contains("reaper.EnumProjects") && bridgeLuaText.Contains("GetProjectPathEx"),
+                "reaper bridge install writes the script and updates startup exactly once");
+            var verifyDir = Directory.CreateDirectory(Path.Combine(home, "VerifyMedia")).FullName;
+            var preselected = Path.Combine(verifyDir, "B_Clip_aaaaaaaa.wav");
+            File.WriteAllBytes(preselected, [1, 2, 3]);
+            var receiver = new ReaperBridgeProject { Path = Path.Combine(home, "Other", "o.rpp"), Name = "other", Saved = true, MediaDirectory = verifyDir, Files = ["B_Clip_aaaaaaaa.wav"] };
+            var verifiedCopy = ReaperBridge.VerifyDrop(reaperFixtureProject, preselected, false, receiver);
+            Check(!verifiedCopy.Matched && verifiedCopy.RemovedPreselected && !File.Exists(preselected) && verifiedCopy.Message.Contains("已清理"),
+                "mismatched reaper drop removes the unused preselected copy when REAPER copied it");
+            File.WriteAllBytes(preselected, [1, 2, 3]);
+            receiver.Files.Clear();
+            var verifiedKeep = ReaperBridge.VerifyDrop(reaperFixtureProject, preselected, false, receiver);
+            Check(!verifiedKeep.Matched && !verifiedKeep.RemovedPreselected && File.Exists(preselected) && verifiedKeep.Message.Contains("已保留"),
+                "mismatched reaper drop keeps the file when REAPER did not copy it");
+            var verifiedMatch = ReaperBridge.VerifyDrop(reaperFixtureProject, preselected, true,
+                new ReaperBridgeProject { Path = reaperFixtureProject, Name = "song", Saved = true });
+            Check(verifiedMatch.Matched && !verifiedMatch.RemovedPreselected, "same project REAPER drop matches");
+            File.Delete(ReaperBridge.BridgeFile);
             var hashA = ExportManager.Hash(input);
             var hashB = ExportManager.Hash(input);
             var hashC = ExportManager.Hash(stereo);
@@ -555,26 +649,32 @@ class Checks
                     .SetValue(w, (Action<string>)(m => notices.Add(m)));
                 typeof(MainWindow).GetField("exportDirectoryPicker", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                     .SetValue(w, (Func<string?, string?>)(_ => pickerResult));
-                lib.ExportDirectory = null;
-                Check(!(bool)Call("EnsureExportDirectory")! && notices.Count == 1 && notices[0].Contains("还没有设置") &&
+                lib.ExportMode = ExportModes.Fixed;
+                lib.ExportLocations.Clear();
+                lib.CurrentExportLocation = null;
+                lib.ProjectDirectory = null;
+                lib.ProjectHistory.Clear();
+                Call("UpdateModeUi");
+                Check(!(bool)Call("EnsureExportTarget")! && notices.Count == 1 && notices[0].Contains("还没有设置固定存放位置") &&
                     Find<TextBlock>("Status").Text.Contains("无法拖出 WAV"),
-                    "drag export without a chosen directory is blocked and reminds the user");
+                    "drag export in fixed mode without a chosen location is blocked and reminds the user");
                 bool refused = false;
                 try { Call("ExportForDrag", cut, false); }
                 catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException is InvalidOperationException) { refused = true; }
-                Check(refused, "export is refused when no export directory is set");
+                Check(refused, "export is refused when no fixed location is set");
                 var exportDir = Directory.CreateDirectory(Path.Combine(home, "Exports-Test")).FullName;
                 pickerResult = exportDir;
-                Check((bool)Call("EnsureExportDirectory")! && lib.ExportDirectory == exportDir &&
-                    Library.Load<Library>("library.json").ExportDirectory == exportDir && notices.Count == 2 &&
-                    Find<TextBlock>("Status").Text.Contains("拖出目录"),
-                    "choosing an export directory is persisted and used");
-                Check((bool)Call("EnsureExportDirectory")! && notices.Count == 2, "a configured export directory skips the reminder");
+                Check((bool)Call("EnsureExportTarget")! && lib.ExportLocations.Count == 1 &&
+                    string.Equals(lib.ExportLocations[0].Path, exportDir, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(Library.Load<Library>("library.json").ExportLocations.Single().Path, exportDir, StringComparison.OrdinalIgnoreCase) &&
+                    notices.Count == 2 && Find<TextBlock>("Status").Text.Contains("固定存放位置"),
+                    "choosing a fixed location is persisted and used");
+                Check((bool)Call("EnsureExportTarget")! && notices.Count == 2, "a configured fixed location skips the reminder");
                 var dry = ShellPath((DataObject)Call("ExportForDrag", cut, false)!);
                 Check(string.Equals(Path.GetDirectoryName(dry), exportDir, StringComparison.OrdinalIgnoreCase) &&
                     Path.GetFileName(dry) == ExportManager.FileName(cut, false, ExportManager.Hash(cut)) &&
                     SoundFile.Read(dry).Frames == cut.Frames,
-                    "CF_HDROP dry selection is a hashed WAV in the export directory");
+                    "CF_HDROP dry selection is a hashed WAV in the fixed location");
                 var dryAgain = ShellPath((DataObject)Call("ExportForDrag", cut, false)!);
                 Check(dryAgain == dry && Directory.GetFiles(exportDir, "*.wav").Length == 1, "re-exporting the same result reuses the hashed WAV");
                 var sameFx = ShellPath((DataObject)Call("ExportForDrag", cut, true)!);
@@ -588,29 +688,133 @@ class Checks
                 var keptPath = ShellPath((DataObject)Call("ExportForDrag", cancelClip, false)!);
                 Call("FinishDrag", true);
                 Check(File.Exists(keptPath), "completed external drag keeps the exported WAV");
+
+                // 项目模式：底部状态栏选择目录；不能与固定位置重叠
+                Call("SetExportMode", ExportModes.Project);
+                var modeBar = Find<StackPanel>("ModeBar");
+                Check(lib.ExportMode == ExportModes.Project && modeBar.Children.Count >= 1 &&
+                    ((string)((Button)modeBar.Children[0]).Content).Contains("项目目录"),
+                    "project mode shows a directory selector in the status bar");
+                Check(!(bool)Call("SetProjectDirectory", exportDir)! && notices.Last().Contains("固定存放模式") && lib.ProjectDirectory == null,
+                    "project mode refuses a directory used by fixed storage and suggests switching mode");
+                Check(!(bool)Call("SetProjectDirectory", Path.Combine(exportDir, "sub"))! && lib.ProjectDirectory == null,
+                    "project mode refuses a subfolder of a fixed location");
+                var projectDir = Directory.CreateDirectory(Path.Combine(home, "Project-Test")).FullName;
+                pickerResult = projectDir;
+                Check(ExportStorage.ProjectConflict(lib, projectDir) == null, "fresh project directory has no fixed overlap");
+                Check((bool)Call("EnsureExportTarget")! && lib.ProjectDirectory == projectDir && lib.ProjectHistory.Contains(projectDir) &&
+                    string.Equals(Library.Load<Library>("library.json").ProjectDirectory, projectDir, StringComparison.OrdinalIgnoreCase),
+                    "choosing a project directory is persisted with recent history");
+                var projectDry = ShellPath((DataObject)Call("ExportForDrag", cut, false)!);
+                Check(string.Equals(Path.GetDirectoryName(projectDry), projectDir, StringComparison.OrdinalIgnoreCase) && File.Exists(projectDry),
+                    "project mode writes the WAV into the chosen project directory");
+                Call("FinishDrag", false);
+                Check(!File.Exists(projectDry), "cancelled project-mode drag removes the new file");
+                var projectKept = ShellPath((DataObject)Call("ExportForDrag", new Clip("项目保留", [.1f, .2f, .3f, .4f, .5f], 48000, 1), false)!);
+                Call("FinishDrag", true);
+                Check(File.Exists(projectKept), "completed project-mode drag keeps the WAV");
+                Check(!(bool)Call("AddFixedFromPicker", projectDir, null)! && notices.Last().Contains("项目模式"),
+                    "adding a fixed location overlapping the project directory is refused");
+                Check(lib.ExportLocations.All(l => !string.Equals(l.Path, projectDir, StringComparison.OrdinalIgnoreCase)),
+                    "refused fixed location is not added to the list");
+
+                // REAPER 模式：桥接心跳、直写 Media、点 5 分支
+                Call("SetExportMode", ExportModes.Reaper);
+                ReaperBridge.RunningOverride = () => false;
+                ReaperBridge.VerifyDelayMs = 0;
+                if (File.Exists(ReaperBridge.BridgeFile)) File.Delete(ReaperBridge.BridgeFile);
+                Check(!(bool)Call("EnsureExportTarget")! && notices.Last().Contains("未检测到正在运行的 REAPER"),
+                    "reaper mode refuses drag without a running REAPER and explains why");
+                var reaperMedia = Directory.CreateDirectory(Path.Combine(home, "ReaperProject", "Media")).FullName;
+                var reaperProjectDir = Path.Combine(home, "ReaperProject");
+                var reaperProjectPath = Path.Combine(reaperProjectDir, "demo.rpp");
+                var otherProjectPath = Path.Combine(home, "OtherProject", "other.rpp");
+                string BridgeJson(double time, string active, string[] otherFiles) => System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    time,
+                    active,
+                    projects = new object[]
+                    {
+                        new { path = reaperProjectPath, name = "demo", dir = reaperProjectDir, media = reaperMedia, saved = true, files = Array.Empty<string>() },
+                        new { path = otherProjectPath, name = "other", dir = Path.Combine(home, "OtherProject"), media = Path.Combine(home, "OtherProject", "Media"), saved = true, files = otherFiles }
+                    }
+                });
+                double bridgeTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                File.WriteAllText(ReaperBridge.BridgeFile, BridgeJson(bridgeTime, "", Array.Empty<string>()));
+                ReaperBridge.RunningOverride = () => true;
+                Check(!(bool)Call("EnsureExportTarget")! && notices.Last().Contains("尚未保存"),
+                    "reaper mode rejects an unsaved active project and tells the user to save");
+                File.WriteAllText(ReaperBridge.BridgeFile, BridgeJson(bridgeTime, reaperProjectPath, Array.Empty<string>()));
+                Check((bool)Call("EnsureExportTarget")!, "reaper mode accepts a fresh bridge heartbeat with a saved active project");
+                var reaperClip = new Clip("REAPER 测试", [.2f, .3f, .4f, .5f, .6f], 48000, 1);
+                var reaperPath = ShellPath((DataObject)Call("ExportForDrag", reaperClip, false)!);
+                Check(string.Equals(Path.GetDirectoryName(reaperPath), reaperMedia, StringComparison.OrdinalIgnoreCase) && File.Exists(reaperPath),
+                    "reaper mode writes directly into the active project's media directory");
+                Call("FinishDrag", false);
+                Check(!File.Exists(reaperPath), "cancelled reaper-mode drag removes the new media file");
+                var reaperCopied = ShellPath((DataObject)Call("ExportForDrag", reaperClip, false)!);
+                File.WriteAllText(ReaperBridge.BridgeFile, BridgeJson(bridgeTime + 1, otherProjectPath, new[] { Path.GetFileName(reaperCopied) }));
+                Call("FinishDrag", true);
+                Check(!File.Exists(reaperCopied) && Find<TextBlock>("Status").Text.Contains("已清理"),
+                    "drop into another REAPER project drops the unused preselected copy when REAPER auto-copied it");
+                File.WriteAllText(ReaperBridge.BridgeFile, BridgeJson(bridgeTime + 1, reaperProjectPath, Array.Empty<string>()));
+                var reaperKept = ShellPath((DataObject)Call("ExportForDrag", reaperClip, false)!);
+                File.WriteAllText(ReaperBridge.BridgeFile, BridgeJson(bridgeTime + 2, otherProjectPath, Array.Empty<string>()));
+                Call("FinishDrag", true);
+                Check(File.Exists(reaperKept) && string.Equals(Path.GetDirectoryName(reaperKept), reaperMedia, StringComparison.OrdinalIgnoreCase) &&
+                    Find<TextBlock>("Status").Text.Contains("已保留"),
+                    "drop into another REAPER project keeps the file when REAPER did not copy it");
+                File.WriteAllText(ReaperBridge.BridgeFile, BridgeJson(bridgeTime + 2, reaperProjectPath, Array.Empty<string>()));
+                var reaperMatched = ShellPath((DataObject)Call("ExportForDrag", reaperClip, false)!);
+                File.WriteAllText(ReaperBridge.BridgeFile, BridgeJson(bridgeTime + 3, reaperProjectPath, Array.Empty<string>()));
+                Call("FinishDrag", true);
+                Check(File.Exists(reaperMatched) && Find<TextBlock>("Status").Text.Contains("已拖入 REAPER：demo"),
+                    "drop into the preselected REAPER project is confirmed after the drop");
+
+                // 三个模式设置窗口
+                Call("SetExportMode", ExportModes.Fixed);
+                void ArmDialog(string title, string file, double minW, double minH, Action<bool> done)
+                {
+                    var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(320) };
+                    timer.Tick += (_, _) =>
+                    {
+                        timer.Stop();
+                        var dlg = app.Windows.OfType<Window>().FirstOrDefault(x => x != w && x.Title == title);
+                        if (dlg == null) { done(false); return; }
+                        dlg.UpdateLayout();
+                        var shot = new RenderTargetBitmap((int)dlg.ActualWidth, (int)dlg.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                        shot.Render(dlg);
+                        var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(shot));
+                        using (var output = File.Create(file)) enc.Save(output);
+                        bool ok = dlg.ActualWidth >= minW && dlg.ActualHeight >= minH;
+                        dlg.Close();
+                        done(ok);
+                    };
+                    timer.Start();
+                }
+                bool fixedDialogSeen = false;
+                ArmDialog("固定存放模式设置", "FixedModeSettings.png", 780, 600, ok => fixedDialogSeen = ok);
+                Call("ShowFixedModeSettings");
+                Check(fixedDialogSeen, "fixed mode settings dialog opens");
+                bool projectDialogSeen = false;
+                ArmDialog("项目模式设置", "ProjectModeSettings.png", 720, 500, ok => projectDialogSeen = ok);
+                Call("ShowProjectModeSettings");
+                Check(projectDialogSeen, "project mode settings dialog opens");
+                bool reaperDialogSeen = false;
+                ArmDialog("REAPER 模式设置", "ReaperModeSettings.png", 720, 520, ok => reaperDialogSeen = ok);
+                Call("ShowReaperModeSettings");
+                Check(reaperDialogSeen, "REAPER mode settings dialog opens");
+                ReaperBridge.RunningOverride = null;
+                ReaperBridge.VerifyDelayMs = 450;
+                if (File.Exists(ReaperBridge.BridgeFile)) File.Delete(ReaperBridge.BridgeFile);
+                Call("UpdateModeUi");
+                Call("SetExportMode", ExportModes.Fixed);
                 var reverse = Find<System.Windows.Controls.Primitives.ToggleButton>("Reverse");
                 reverse.IsChecked = true; reverse.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(400);
                 Check(rack.Audio!.Data[0] == cut.Data[^cut.Channels], "reverse UI");
                 var wet = SoundFile.Read(ShellPath((DataObject)Call("ExportForDrag", rack.Audio, true)!));
                 Check(wet.Frames == cut.Frames && Math.Abs(wet.Data[100] - rack.Audio.Data[100]) < .000001, "CF_HDROP wet WAV");
-                bool exportDialogSeen = false;
-                var exportPanelTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(280) };
-                exportPanelTimer.Tick += (_, _) =>
-                {
-                    exportPanelTimer.Stop();
-                    var dlg = app.Windows.OfType<Window>().Single(x => x != w && x.Title == "拖出文件管理");
-                    dlg.UpdateLayout();
-                    var shot = new RenderTargetBitmap((int)dlg.ActualWidth, (int)dlg.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-                    shot.Render(dlg);
-                    var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(shot));
-                    using (var output = File.Create("ExportManager.png")) enc.Save(output);
-                    exportDialogSeen = dlg.ActualWidth >= 680 && dlg.ActualHeight >= 600;
-                    dlg.Close();
-                };
-                exportPanelTimer.Start();
-                Call("ShowExportManager");
-                Check(exportDialogSeen, "export manager dialog opens with storage overview");
                 Shot("Factory");
                 var previewPitch = Find<Dial>("PreviewPitch");
                 var rackPitch = (Dial)Find<System.Windows.Controls.Primitives.UniformGrid>("TimeDials").Children[0];
