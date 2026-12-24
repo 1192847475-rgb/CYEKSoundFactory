@@ -297,19 +297,22 @@ public partial class MainWindow
     {
         if (Pick(rack) is not { } clip) return;
         if (!EnsureExportTarget()) return;
-        bool dropped = false;
+        bool dropped = false, dockLocked = false;
         try
         {
             var data = ExportForDrag(clip, rack);
             dragged = clip;
             internalDrop = false;
             Status.Text = ((string[])data.GetData(DataFormats.FileDrop))[0];
+            LockDockDrag();
+            dockLocked = true;
             var effect = DragDrop.DoDragDrop(rack ? DragRack : DragClip, data, DragDropEffects.Copy);
             dropped = effect != DragDropEffects.None;
         }
         catch (Exception ex) { Status.Text = ex.Message; }
         finally
         {
+            if (dockLocked) UnlockDockDrag();
             dragged = null;
             // A cancelled drag or a drop back into the rack leaves no new file behind.
             FinishDrag(dropped && !internalDrop);

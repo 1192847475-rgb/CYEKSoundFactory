@@ -65,6 +65,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         UpdateModeUi();
+        InitDockUi();
+        SourceInitialized += (_, _) => InitDockHotkeys();
         SizeChanged += (_, _) => LayoutWorkspace();
         Files.SizeChanged += (_, _) => LayoutColumns();
         Width = Math.Min(Width, SystemParameters.WorkArea.Width - 30);
@@ -97,6 +99,7 @@ public partial class MainWindow : Window
         tick.Tick += (_, _) =>
         {
             UpdateTransport();
+            PollDock();
             if ((++topTick & 7) == 0)
             {
                 SyncTopmost();
@@ -113,6 +116,7 @@ public partial class MainWindow : Window
             var args = Environment.GetCommandLineArgs().Skip(1).Where(Directory.Exists).ToList();
             foreach (var path in args) AddRoot(path);
             PrepareResume();
+            RestoreDockOnStartup();
             if (AppContext.GetData("TestHome") == null && !library.HideNotes) ShowNotes();
             await Rescan();
             await RestoreSession();
@@ -122,6 +126,7 @@ public partial class MainWindow : Window
         Closing += (_, _) =>
         {
             tick.Stop(); searchTimer.Stop(); scan.Cancel(); previewJob.Cancel(); rackJob.Cancel(); loadJob.Cancel(); dropJob.Cancel(); loadSequence++;
+            DisposeDock();
             SaveSessionNow();
             monitor.Dispose(); SaveLibrary();
         };
@@ -131,7 +136,11 @@ public partial class MainWindow : Window
         try { library.Save(); } catch (Exception e) { Status.Text = "保存设置失败  " + e.Message; }
     }
     void Minimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
-    void Maximize(object sender, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    void Maximize(object sender, RoutedEventArgs e)
+    {
+        if (IsDockArmed) { Undock(); WindowState = WindowState.Maximized; return; }
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    }
     void Exit(object sender, RoutedEventArgs e) => Close();
     void OpenRenders(object sender, RoutedEventArgs e) => OpenModeDirectory();
     void Help(object sender, RoutedEventArgs e) => MessageBox.Show(this,
@@ -147,7 +156,10 @@ public partial class MainWindow : Window
         "两区分别控制监听、循环和位置。播放时另一边自动暂停；切换到其他软件时自动暂停。\n" +
         "点击波形定位并从此处试听，记作播放起点（白线）；黄线表示当前播放位置。滚轮缩放。\nSpace 播放 / 停止（停止后回到起点），K 暂停 / 继续，Esc 停止两边。\nP / N 选择上一段或下一段有声片段。\n拖动框选，拖边界微调，Shift 重新框选，右键恢复全段。\n从预览区右上角拖出 WAV 到 DAW 或加工区，也可按 Enter 载入。\n\n" +
         "R 切换加工区反转，再按一次恢复。Ctrl+Z 撤销，Ctrl+Y 重做。\n上下拖动数值和旋钮，Shift 慢调，双击复位。\n双切 EQ 面板两侧各有频率、Q 值与斜率；共振旋钮同时设置两侧 Q，面板内可分别微调。\n调整音高和速率会写入样本，监听音量只影响试听。\n裁剪会将当前选区的效果固化为新输入，原文件不变，可撤销。\n\n" +
-        "「布局」提供全屏、半屏、三分之一屏、四分之一屏预设，自动匹配界面缩放；\n「始终置于 DAW 上层」默认开启，其他应用全屏时自动让出。\n标题栏「半屏」单击停靠左侧，按住 Shift 单击停靠右侧。\n\n" +
+        "「布局」提供全屏、半屏、三分之一屏、四分之一屏预设，自动匹配界面缩放；\n「始终置于 DAW 上层」默认开启，其他应用全屏时自动让出。\n标题栏「半屏」单击停靠左侧，按住 Shift 单击停靠右侧。\n" +
+        "窗口收纳：点标题栏图钉或「布局 → 窗口收纳」贴到屏幕边缘，鼠标离开后自动收成带图标与「音效工厂」的细边条；鼠标悬停或点击边条再拉出（悬停不抢焦点，点击才激活）。\n" +
+        "「布局 → 窗口收纳设置…」可启用左/右/上/下方向、调整离开延迟、悬停延迟、动画时长、拖动取消距离、边条宽度，并录制全局热键（默认关闭，支持键盘或鼠标组合，须带 Ctrl / Alt / Shift / Win）。\n" +
+        "收纳时窗口临时置顶、播放不中断；拖动离开边缘超过阈值、最大化或切换全屏 / 半屏等布局预设会取消收纳。\n\n" +
         "存放模式（设置 → 存放模式）分三种并互不影响：REAPER 模式、固定存放模式、项目模式。\n" +
         "REAPER 模式：在「设置 → REAPER 模式设置…」安装一次桥接脚本并重启 REAPER；拖出时直接写入当前活动 REAPER 工程的媒体目录，底部状态栏的 REAPER 按钮可随时检测连接与当前工程；未检测到 REAPER、桥接未生效或工程未保存时会提示原因并拒绝拖出。\n" +
         "拖到另一个 REAPER 工程标签页时：REAPER 已自动复制副本到目标工程媒体目录则清理原工程中的预放副本，未自动复制则保留文件以免工程缺失素材。工程目录中的废弃素材用 REAPER 自带「清理当前工程目录」。\n" +
@@ -321,7 +333,9 @@ public partial class MainWindow : Window
     {
         if (listOrigin is not Point p || e.LeftButton != MouseButtonState.Pressed || (p - e.GetPosition(Files)).Length < 6 || Files.SelectedItem is not Entry entry) return;
         listOrigin = null;
-        DragDrop.DoDragDrop(Files, new DataObject(DataFormats.FileDrop, new[] { entry.Path }), DragDropEffects.Copy);
+        LockDockDrag();
+        try { DragDrop.DoDragDrop(Files, new DataObject(DataFormats.FileDrop, new[] { entry.Path }), DragDropEffects.Copy); }
+        finally { UnlockDockDrag(); }
     }
     void ListPlay(object sender, MouseButtonEventArgs e)
     {
@@ -398,6 +412,9 @@ public partial class MainWindow : Window
     void Keys(object sender, KeyEventArgs e)
     {
         if (Busy.IsVisible) { if (e.Key == Key.Escape && CancelScan.IsVisible) scan.Cancel(); e.Handled = true; return; }
+        // While parked as an edge bar the UI is invisible; swallow shortcuts
+        // instead of changing playback or settings the user cannot see.
+        if (DockSwallowsKeys) { e.Handled = true; return; }
         if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { Search.Focus(); Search.SelectAll(); }
         else if (Search.IsKeyboardFocusWithin)
         {

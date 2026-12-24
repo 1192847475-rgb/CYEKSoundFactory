@@ -121,6 +121,7 @@ public partial class MainWindow
     void SetWindowFraction(double fraction) => PlaceWindow(fraction, ShiftHeld);
     void PlaceWindow(double fraction, bool right)
     {
+        if (IsDockArmed) Undock();
         var area = SystemParameters.WorkArea;
         WindowState = WindowState.Normal;
         double width = Math.Floor(area.Width * fraction);
@@ -134,6 +135,7 @@ public partial class MainWindow
     }
     void FullWindow(object sender, RoutedEventArgs e)
     {
+        if (IsDockArmed) Undock();
         ApplyScale(PresetPercent(SystemParameters.WorkArea.Width));
         SaveLibrary();
         WindowState = WindowState.Maximized;
@@ -144,7 +146,12 @@ public partial class MainWindow
     // Playback isolation: focusing another application pauses whichever deck
     // was playing, keeping its position so K / play resumes where it stopped.
     bool appWasActive;
-    void WindowActivatedHook(object? sender, EventArgs e) => appWasActive = true;
+    void WindowActivatedHook(object? sender, EventArgs e)
+    {
+        appWasActive = true;
+        // Coming back via taskbar or Alt+Tab while parked expands the panel.
+        if (dockPhase == DockPhase.Collapsed) ExpandDock(false);
+    }
     void WindowDeactivatedHook(object? sender, EventArgs e)
     {
         // Keep appWasActive until the foreground really belongs to another
@@ -191,11 +198,13 @@ public partial class MainWindow
         SaveLibrary();
         SyncTopmost();
     }
+    bool DockPinnedTopmost => library.AlwaysOnTop || dockPhase != DockPhase.None;
+
     // File Explorer is a normal window; drop topmost until it has appeared and
     // stays foreground so the located folder is actually visible above us.
     void YieldTopmostForExplorer()
     {
-        if (!library.AlwaysOnTop) return;
+        if (!DockPinnedTopmost) return;
         yieldTopmost = true;
         yieldSince = Environment.TickCount64;
         Topmost = false;
@@ -207,14 +216,16 @@ public partial class MainWindow
     }
     // Keeps the editor above DAWs and other normal windows, but yields when
     // another app goes full screen in front (games, videos, presentations).
+    // Docking temporarily forces topmost even when the user turned it off.
     void SyncTopmost()
     {
         if (!IsLoaded) return;
         var handle = new WindowInteropHelper(this).Handle;
         if (handle == 0) return;
+        bool always = DockPinnedTopmost;
         if (yieldTopmost)
         {
-            bool done = !library.AlwaysOnTop ||
+            bool done = !always ||
                 (Environment.TickCount64 - yieldSince > 1200 && !WindowLayer.IsExplorerWindow(WindowLayer.ForegroundWindow()));
             if (!done)
             {
@@ -225,8 +236,8 @@ public partial class MainWindow
             yieldTopmost = false;
         }
         nint foreground = 0;
-        bool external = library.AlwaysOnTop && WindowLayer.ForegroundFullscreen(handle, Environment.ProcessId, out foreground);
-        if (library.AlwaysOnTop && !external)
+        bool external = always && WindowLayer.ForegroundFullscreen(handle, Environment.ProcessId, out foreground);
+        if (always && !external)
         {
             blockedBehind = 0;
             if (!Topmost) Topmost = true;

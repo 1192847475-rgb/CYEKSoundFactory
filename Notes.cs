@@ -41,6 +41,7 @@ public partial class MainWindow
         Line("项目模式：底部状态栏随时选择当前项目目录，或展开最近存放位置快速切换；自由存放、由用户手动管理、不参与自动清理；目录与固定位置相同或互为父子时会被拦截并提示切换模式。", 14, Paint.White);
         Line("编辑与拖出", 15, Paint.Mint, 16);
         Line("反转、音分移调、时间拉伸、双切 EQ（低切 / 高切各自可调频率、Q 与斜率）和动态处理。拖出选区即可生成 24 位 WAV。", 14, Paint.White);
+        Line("窗口收纳：标题栏图钉或「布局 → 窗口收纳」可把窗口贴到屏幕边缘，鼠标离开后自动收成细边条，悬停或点击边条再拉出；「窗口收纳设置…」可启用方向、调整延迟与动画、边条宽度并录制全局热键（默认关闭）。", 14, Paint.White);
         Line("界面与更新", 15, Paint.Mint, 16);
         Line("在「布局」中调整界面缩放。点击左上角软件名称检查 GitHub 新版本。更新前请另存加工结果。", 14, Paint.White);
         var skip = new CheckBox { Content = "以后都不提示", Foreground = Paint.White, IsChecked = library.HideNotes, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 25, 0, 15) };

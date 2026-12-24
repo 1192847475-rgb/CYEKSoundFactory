@@ -1,8 +1,10 @@
 ﻿<Window x:Class="CYEKSoundFactory.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:CYEKSoundFactory"
- Title="CYEKSoundFactory  ·  音效工厂  v0.1.3beta 测试版" Width="1450" Height="925" MinWidth="740" MinHeight="720"
+ Title="CYEKSoundFactory  ·  音效工厂  v0.1.4beta 测试版" Width="1450" Height="925" MinWidth="740" MinHeight="720"
  WindowStartupLocation="CenterScreen" Background="#101218" Foreground="#EAF0F6" FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="15"
  UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" AllowDrop="True" Drop="ExternalDrop" PreviewKeyDown="Keys">
 <WindowChrome.WindowChrome><WindowChrome CaptionHeight="48" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
+<Grid x:Name="Root" ClipToBounds="True" Background="#101218">
+<Grid x:Name="ShellHost">
 <Grid x:Name="Shell">
 <Grid.RowDefinitions><RowDefinition Height="101"/><RowDefinition Height="7*" MinHeight="230"/><RowDefinition Height="6"/><RowDefinition Height="3*" MinHeight="250"/><RowDefinition Height="30"/></Grid.RowDefinitions>
 <Grid><Grid.RowDefinitions><RowDefinition Height="58"/><RowDefinition Height="43"/></Grid.RowDefinitions>
@@ -15,6 +17,7 @@
     </StackPanel>
     </Button>
     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" WindowChrome.IsHitTestVisibleInChrome="True">
+        <Button x:Name="DockPin" Style="{StaticResource Icon}" Content="&#xE718;" ToolTip="收纳到屏幕边缘（鼠标离开自动收起，悬停边条展开）" AutomationProperties.Name="窗口收纳" Click="DockButtonClick"/>
         <Button x:Name="Half" Content="半屏" Click="HalfWindow" PreviewMouseLeftButtonDown="HalfMouseDown" ToolTip="单击停靠左侧 · Shift 单击停靠右侧 · 更多预设见「布局」"/>
         <Button Style="{StaticResource Icon}" Content="&#xE838;" ToolTip="打开当前存放模式的目录（固定位置 / 项目目录 / REAPER 工程媒体目录）" Click="OpenRenders"/>
         <Button Style="{StaticResource Icon}" Content="&#xE897;" ToolTip="操作指南  F1" Click="Help"/>
@@ -44,7 +47,7 @@
             <Button Content="关于" Background="Transparent" Click="MenuClick" Tag="About"/>
             <Button Content="帮助" Background="Transparent" Click="MenuClick" Tag="Help"/>
             <Border Width="1" Height="15" Background="#3C4653" Margin="6,0,13,0"/>
-            <TextBlock FontFamily="Consolas" FontSize="12" Foreground="#98A6B9" Text="v0.1.3beta"/>
+            <TextBlock FontFamily="Consolas" FontSize="12" Foreground="#98A6B9" Text="v0.1.4beta"/>
         </StackPanel>
         <local:MeterView x:Name="Meters" HorizontalAlignment="Right" Width="340" ToolTip="监听前 · 400 ms 瞬时响度 / 采样峰值"/>
     </DockPanel>
@@ -308,7 +311,7 @@
 </Grid>
 <DockPanel Grid.Row="4" Margin="13,0">
     <TextBlock Text="●" Foreground="{StaticResource Mint}" FontSize="10" Margin="0,0,7,0"/>
-    <TextBlock x:Name="Shortcuts" DockPanel.Dock="Right" Foreground="#8691A4" FontSize="12" Text="R  反转     ·     P / N  自动分段     ·     Space  播放 / 停止     ·     K  暂停     ·     Esc  停止     ·     F1  帮助      |      v0.1.3beta"/>
+    <TextBlock x:Name="Shortcuts" DockPanel.Dock="Right" Foreground="#8691A4" FontSize="12" Text="R  反转     ·     P / N  自动分段     ·     Space  播放 / 停止     ·     K  暂停     ·     Esc  停止     ·     F1  帮助      |      v0.1.4beta"/>
     <StackPanel x:Name="ModeBar" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0"/>
     <TextBlock x:Name="Status" Foreground="#AAB6C5" FontSize="12" Margin="0,0,15,0" TextTrimming="CharacterEllipsis"/>
 </DockPanel>
@@ -325,5 +328,10 @@
         </StackPanel>
     </Border>
 </Grid>
+</Grid>
+</Grid>
+<Border x:Name="DockBar" Visibility="Collapsed" Background="#141922" BorderBrush="{StaticResource Mint}" BorderThickness="0" Cursor="Hand" ToolTip="悬停展开窗口 · 点击展开" WindowChrome.IsHitTestVisibleInChrome="True" PreviewMouseLeftButtonDown="DockBarClick">
+    <StackPanel x:Name="DockBarContent" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+</Border>
 </Grid>
 </Window>

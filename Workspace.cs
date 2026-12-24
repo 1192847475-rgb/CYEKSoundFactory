@@ -75,9 +75,7 @@ public partial class MainWindow
         library.UiPercent = Math.Clamp(percent, 70, 125);
         Scale = library.UiPercent / 100d;
         Shell.LayoutTransform = new ScaleTransform(Scale, Scale);
-        WindowChrome.GetWindowChrome(this).CaptionHeight = 48 * Scale;
-        MinWidth = 740 * Scale;
-        MinHeight = 720 * Scale;
+        WindowChrome.GetWindowChrome(this).CaptionHeight = IsDockCollapsed ? 0 : 48 * Scale;
         LayoutWorkspace();
     }
     void MenuClick(object sender, RoutedEventArgs e)
@@ -103,13 +101,14 @@ public partial class MainWindow
             menu.Items.Add(parent);
             return parent;
         }
-        void Child(MenuItem parent, string title, Action action, bool? selected = null)
+        void Child(MenuItem parent, string title, Action action, bool? selected = null, bool enabled = true)
         {
             var item = new MenuItem
             {
                 Header = title,
                 IsCheckable = selected.HasValue,
                 IsChecked = selected == true,
+                IsEnabled = enabled,
                 Padding = new Thickness(10, 6, 16, 6)
             };
             item.Click += (_, _) => action();
@@ -131,6 +130,14 @@ public partial class MainWindow
                 Add("四分之一屏", () => QuarterWindow(this, e));
                 Add("显示素材库目录", () => ToggleFolders(this, e), showFolders);
                 Add("始终置于 DAW 上层", FlipTopmost, library.AlwaysOnTop);
+                var dockMenu = Sub("窗口收纳");
+                foreach (var edge in DockEdges.Enabled(library))
+                {
+                    var target = edge;
+                    Child(dockMenu, "收纳到" + DockEdges.Label(target), () => DockToEdge(target), IsDockArmed && dockEdge == target);
+                }
+                Child(dockMenu, "取消收纳", Undock, null, IsDockArmed);
+                Add("窗口收纳设置…", ShowDockSettings);
                 Add("恢复默认布局", () => { library.Wide = new(); library.Narrow = new(); stacked = null; ApplyScale(100); SaveLibrary(); });
                 Sep();
                 foreach (int n in new[] { 70, 80, 90, 100, 110, 125 })

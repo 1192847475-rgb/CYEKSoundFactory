@@ -162,6 +162,19 @@ public class Library
     public bool AlwaysOnTop { get; set; } = true;
     public bool AutoUpdate { get; set; } = true;
     public int UiPercent { get; set; } = 100;
+    // 窗口收纳：贴边停靠、鼠标离开自动收起、悬停边条拉出。
+    public string DockEdge { get; set; } = "right";
+    public List<string> DockEnabledEdges { get; set; } = ["right"];
+    public bool DockAutoCollapse { get; set; } = true;
+    public bool DockHoverExpand { get; set; } = true;
+    public int DockLeaveMs { get; set; } = DockPrefs.DefaultLeaveMs;
+    public int DockHoverMs { get; set; } = DockPrefs.DefaultHoverMs;
+    public int DockAnimMs { get; set; } = DockPrefs.DefaultAnimMs;
+    public int DockUndockDistance { get; set; } = DockPrefs.DefaultUndockDistance;
+    public int DockBarWidth { get; set; } = DockPrefs.DefaultBarWidth;
+    public bool DockArmed { get; set; }
+    public bool DockCollapsed { get; set; }
+    public string? DockHotkey { get; set; }
     // Legacy single drag-out directory (migrated into ExportLocations).
     public string? ExportDirectory { get; set; }
     public string ExportMode { get; set; } = ExportModes.Fixed;
@@ -240,6 +253,7 @@ public class Library
         ReaperResourceDir = string.IsNullOrWhiteSpace(ReaperResourceDir) ? null : ExportStorage.NormPath(ReaperResourceDir);
         if (ExportRetentionDays <= 0) ExportRetentionDays = 30;
         ExportRetentionDays = Math.Clamp(ExportRetentionDays, 1, 3650);
+        DockPrefs.Sanitize(this);
     }
     public static T Load<T>(string name) where T : new()
     {

@@ -82,7 +82,8 @@ public partial class MainWindow
     Session? resume;
     Session CaptureSession()
     {
-        var bounds = RestoreBounds;
+        // A docked window persists its expanded bounds, never the thin edge bar.
+        var bounds = IsDockArmed ? dockExpanded : RestoreBounds;
         var clip = input;
         return new Session
         {
@@ -109,7 +110,7 @@ public partial class MainWindow
             Start = Output.A,
             End = Output.B,
             RackActive = rackActive,
-            Maximized = WindowState == WindowState.Maximized,
+            Maximized = WindowState == WindowState.Maximized && !IsDockArmed,
             Bounds = [bounds.X, bounds.Y, bounds.Width, bounds.Height]
         };
     }

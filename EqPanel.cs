@@ -112,8 +112,22 @@ public partial class MainWindow
         int extra = detailed ? 65 : 0;
         Decks.RowDefinitions[2].MinHeight = narrow ? 282 + extra : 0;
         Shell.RowDefinitions[3].MinHeight = (narrow ? 484 : 315) + extra;
-        MinHeight = ((narrow ? 825 : 715) + extra) * Scale;
-        MinWidth = 740 * Scale;
+        double minW = 740 * Scale;
+        double minH = ((narrow ? 825 : 715) + extra) * Scale;
+        if (!IsDockArmed)
+        {
+            MinWidth = minW;
+            MinHeight = minH;
+            return;
+        }
+        // While docked the window must stay allowed to shrink to the edge bar,
+        // so remember the expanded minimums and only apply them when expanded.
+        dockSavedMinW = minW;
+        dockSavedMinH = minH;
+        dockHasSavedDims = true;
+        if (IsDockAnimating) return;
+        MinWidth = IsDockCollapsed ? 0 : minW;
+        MinHeight = IsDockCollapsed ? 0 : minH;
     }
     void SlopeMenu(object sender, RoutedEventArgs e)
     {

@@ -10,8 +10,15 @@ public static class WindowLayer
 {
     public readonly record struct WindowRect(int Left, int Top, int Right, int Bottom);
 
+    public readonly record struct PixelPoint(int X, int Y);
+
     [StructLayout(LayoutKind.Sequential)]
     struct NativeRect { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativePoint { public int X, Y; }
+
+    delegate bool EnumWindowProc(nint window, nint lParam);
 
     [StructLayout(LayoutKind.Sequential)]
     struct MonitorInfo
@@ -31,6 +38,14 @@ public static class WindowLayer
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out uint processId);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(nint window, StringBuilder name, int capacity);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out NativePoint point);
+    [DllImport("user32.dll")] static extern nint WindowFromPoint(NativePoint point);
+    [DllImport("user32.dll")] static extern nint GetAncestor(nint window, uint flags);
+    [DllImport("user32.dll")] static extern bool EnumThreadWindows(uint threadId, EnumWindowProc callback, nint lParam);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool RegisterHotKey(nint window, int id, uint modifiers, uint key);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(nint window, int id);
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
 
@@ -87,4 +102,71 @@ public static class WindowLayer
     // still above a borderless full-screen app; insert it after that app.
     public static void PlaceBehind(nint window, nint other) =>
         SetWindowPos(window, other, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate | SwpNoOwnerZOrder);
+
+    public static PixelPoint? CursorPosition() => GetCursorPos(out var p) ? new PixelPoint(p.X, p.Y) : null;
+
+    // True when the physical screen point belongs to the given top-level window
+    // (and is not covered by another window such as a topmost DAW).
+    public static bool HitTest(nint window, int x, int y)
+    {
+        if (window == 0 || !IsWindowVisible(window)) return false;
+        var hit = WindowFromPoint(new NativePoint { X = x, Y = y });
+        if (hit == 0) return false;
+        var root = GetAncestor(hit, 2); // GA_ROOT
+        return root == window;
+    }
+
+    public static bool MouseButtonsDown()
+    {
+        foreach (int vk in new[] { 0x01, 0x02, 0x04, 0x05, 0x06 })
+            if ((GetAsyncKeyState(vk) & 0x8000) != 0) return true;
+        return false;
+    }
+
+    public static bool KeyDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
+
+    // Any other visible top-level window in this UI thread: dialogs, context
+    // menus, drop-down popups and tooltips. Used to keep the window expanded
+    // while one of them is open.
+    public static bool HasOtherVisibleThreadWindow(nint self)
+    {
+        uint thread = GetCurrentThreadId();
+        bool found = false;
+        EnumThreadWindows(thread, (h, _) =>
+        {
+            if (h == self || !IsWindowVisible(h)) return true;
+            if (!GetWindowRect(h, out var rect)) return true;
+            if (rect.Right - rect.Left > 0 && rect.Bottom - rect.Top > 0) { found = true; return false; }
+            return true;
+        }, 0);
+        return found;
+    }
+
+    public static bool TryGetWorkArea(nint window, out WindowRect work)
+    {
+        work = default;
+        var monitor = MonitorFromWindow(window, MonitorDefaultToNearest);
+        if (monitor == 0) return false;
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfo(monitor, ref info)) return false;
+        work = Rect(info.Work);
+        return true;
+    }
+
+    public static bool TryWindowBounds(nint window, out WindowRect bounds)
+    {
+        bounds = default;
+        if (window == 0 || !GetWindowRect(window, out var rect)) return false;
+        bounds = Rect(rect);
+        return true;
+    }
+
+    // Registers a system-wide hotkey; MOD_NOREPEAT (0x4000) stops key repeat.
+    public static bool RegisterGlobalHotkey(nint window, int id, uint modifiers, int virtualKey) =>
+        window != 0 && RegisterHotKey(window, id, modifiers | 0x4000, (uint)virtualKey);
+
+    public static void UnregisterGlobalHotkey(nint window, int id)
+    {
+        if (window != 0) UnregisterHotKey(window, id);
+    }
 }

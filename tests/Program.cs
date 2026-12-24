@@ -4,6 +4,7 @@ using System.Runtime.InteropServices.ComTypes;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -333,7 +334,7 @@ class Checks
             Check(Updates.Order("v0.1beta") < Updates.Order("v0.1beta2") && Updates.Order("v0.1beta2") < Updates.Order("v0.1") &&
                 Updates.Order("v0.1") < Updates.Order("v0.1.1beta") && Updates.Order("v0.1.2beta") < Updates.Order("v0.2beta") &&
                 Updates.Order("v0.1.1beta") < Updates.Order("v0.1.2beta") && Updates.Order("v0.1.2beta") < Updates.Order("v0.1.3beta") &&
-                Updates.Order("v0.1.3beta") < Updates.Order("v0.2beta"), "release version ordering");
+                Updates.Order("v0.1.3beta") < Updates.Order("v0.1.4beta") && Updates.Order("v0.1.4beta") < Updates.Order("v0.2beta"), "release version ordering");
             var exportHome = Directory.CreateDirectory(Path.Combine(home, "ExportClean")).FullName;
             var oldWav = Path.Combine(exportHome, "old.wav");
             var recentWav = Path.Combine(exportHome, "recent.wav");
@@ -482,6 +483,61 @@ class Checks
             bool launched = false;
             Updates.Install(install, zip, digest, () => launched = true);
             Check(launched && File.ReadAllText(userFile) == "preserve" && Updates.Files.All(n => File.ReadAllText(Path.Combine(install, n)) == "new"), "update replaces only application files");
+            // ---------- 窗口收纳：模型与几何 ----------
+            var dockDefaults = new Library();
+            Check(dockDefaults.DockEdge == "right" && dockDefaults.DockEnabledEdges.SequenceEqual(["right"]) && dockDefaults.DockAutoCollapse &&
+                dockDefaults.DockHoverExpand && dockDefaults.DockLeaveMs == 500 && dockDefaults.DockHoverMs == 120 && dockDefaults.DockAnimMs == 180 &&
+                dockDefaults.DockUndockDistance == 48 && dockDefaults.DockBarWidth == 28 && dockDefaults.DockHotkey == null &&
+                !dockDefaults.DockArmed && !dockDefaults.DockCollapsed,
+                "dock defaults: right edge only, 500/120/180/48/28, hotkey off");
+            var dockSanitized = new Library
+            {
+                DockEdge = "diagonal", DockEnabledEdges = ["Left", "bogus", "left", "TOP"], DockLeaveMs = -5,
+                DockHoverMs = 99999, DockAnimMs = -1, DockUndockDistance = 9999, DockBarWidth = 4, DockHotkey = "S"
+            };
+            dockSanitized.Normalize();
+            Check(dockSanitized.DockEnabledEdges.SequenceEqual(["left", "top"]) && dockSanitized.DockEdge == "left" &&
+                dockSanitized.DockLeaveMs == 0 && dockSanitized.DockHoverMs == 2000 && dockSanitized.DockAnimMs == 0 &&
+                dockSanitized.DockUndockDistance == 500 && dockSanitized.DockBarWidth == 16 && dockSanitized.DockHotkey == null,
+                "dock prefs normalize directions, ranges and reject modifier-less hotkeys");
+            var dockWorkRect = new Rect(0, 0, 1920, 1040);
+            var dockBaseRect = new Rect(300, 120, 1000, 700);
+            var dockFlushL = DockGeometry.Flush(dockBaseRect, DockEdge.Left, dockWorkRect);
+            var dockFlushR = DockGeometry.Flush(dockBaseRect, DockEdge.Right, dockWorkRect);
+            var dockFlushT = DockGeometry.Flush(dockBaseRect, DockEdge.Top, dockWorkRect);
+            var dockFlushB = DockGeometry.Flush(dockBaseRect, DockEdge.Bottom, dockWorkRect);
+            Check(dockFlushL == new Rect(0, 120, 1000, 700) && dockFlushR == new Rect(920, 120, 1000, 700) &&
+                dockFlushT == new Rect(300, 0, 1000, 700) && dockFlushB == new Rect(300, 340, 1000, 700),
+                "dock flush aligns the window to each work-area edge");
+            Check(DockGeometry.BarRect(dockFlushL, DockEdge.Left, 28) == new Rect(0, 120, 28, 700) &&
+                DockGeometry.BarRect(dockFlushR, DockEdge.Right, 28) == new Rect(1892, 120, 28, 700) &&
+                DockGeometry.BarRect(dockFlushT, DockEdge.Top, 28) == new Rect(300, 0, 1000, 28) &&
+                DockGeometry.BarRect(dockFlushB, DockEdge.Bottom, 28) == new Rect(300, 1012, 1000, 28),
+                "dock bar rects sit on all four edges");
+            Check(DockGeometry.EdgeDistance(new Rect(950, 120, 1000, 700), DockEdge.Right, dockWorkRect) == 30 &&
+                DockGeometry.Contains(dockFlushL, 10, 200) && !DockGeometry.Contains(dockFlushL, -1, 200) &&
+                DockGeometry.Lerp(dockBaseRect, dockFlushL, .5) == new Rect(150, 120, 1000, 700),
+                "dock geometry distance, hit and interpolation helpers");
+            var dockMotion = DockMotions.Default;
+            Check(dockMotion.Ease(0) == 0 && Math.Abs(dockMotion.Ease(1) - 1) < 1e-9 && dockMotion.Ease(.5) > .9 &&
+                dockMotion.ScaleMin is > 0 and < 1 && dockMotion.OpacityMin is > 0 and < 1 && dockMotion.Drift > 0,
+                "default dock motion eases out with a light scale, fade and drift");
+            Check(DockHotkeys.TryParse("Ctrl+Alt+S", out var dockKey) && dockKey == new DockHotkey(true, true, false, false, "S") &&
+                DockHotkeys.Format(dockKey) == "Ctrl+Alt+S" && DockHotkeys.Modifiers(dockKey) == 3 &&
+                DockHotkeys.TryVirtualKey(dockKey.Key, out int dockSVk) && dockSVk == 0x53 &&
+                DockHotkeys.TryParse("ctrl+shift+f9", out var dockF) && dockF.Key == "F9" &&
+                DockHotkeys.TryVirtualKey("F9", out int dockF9Vk) && dockF9Vk == 0x78 &&
+                DockHotkeys.TryParse("Alt+MouseX1", out var dockMouse) && dockMouse.IsMouse &&
+                DockHotkeys.MouseVirtualKey(dockMouse.Key) == 0x05 && DockHotkeys.Display(dockMouse) == "Alt + 鼠标侧键 1" &&
+                !DockHotkeys.TryParse("S", out _) && !DockHotkeys.TryParse("Ctrl+Alt", out _) && !DockHotkeys.TryParse("Ctrl+Nope", out _),
+                "dock hotkeys parse keyboard and mouse chords with required modifiers");
+            Check(DockHotkeys.TokenFromWpfKey(Key.D4) == "4" && DockHotkeys.TokenFromWpfKey(Key.A) == "A" &&
+                DockHotkeys.TokenFromWpfKey(Key.F12) == "F12" && DockHotkeys.TokenFromWpfKey(Key.LeftCtrl) == null &&
+                DockHotkeys.TryParse("Ctrl+4", out var dockDigit) && DockHotkeys.TryVirtualKey(dockDigit.Key, out int dockD4Vk) && dockD4Vk == 0x34,
+                "dock hotkey key tokens cover letters, digits and function keys");
+            Check(DockEdges.Enabled(new Library { DockEnabledEdges = ["bogus"] }).SequenceEqual([DockEdge.Right]) &&
+                DockEdges.Primary(new Library { DockEnabledEdges = ["left", "bottom"], DockEdge = "bottom" }) == DockEdge.Bottom &&
+                DockEdges.Label(DockEdge.Top) == "上边缘", "dock direction fallbacks and labels");
             if (args.Length == 1 && args[0] == "--live")
             {
                 var actual = Updates.Latest().GetAwaiter().GetResult()!;
@@ -1255,6 +1311,328 @@ class Checks
                 Call("ApplyScale", 100);
                 w.Width = 1707; w.Height = 1018;
                 await Task.Delay(150);
+
+                // ---------- 窗口收纳：贴边、悬停拉出、自动收起、四方向 ----------
+                lib.DockEnabledEdges = ["right", "left", "top", "bottom"];
+                lib.DockEdge = "right";
+                lib.DockAutoCollapse = true;
+                lib.DockHoverExpand = true;
+                lib.DockLeaveMs = 500;
+                lib.DockHoverMs = 120;
+                lib.DockAnimMs = 180;
+                lib.DockUndockDistance = 48;
+                lib.DockBarWidth = 28;
+                lib.DockArmed = false;
+                lib.DockCollapsed = false;
+                lib.DockHotkey = null;
+                lib.AlwaysOnTop = false;
+                Call("ApplyDockPreferencesAfterEdit");
+                w.WindowState = WindowState.Normal;
+                w.Left = -5000; w.Top = 50; w.Width = 1600; w.Height = 1000;
+                await Task.Delay(150);
+                Check(Find<Button>("DockPin").ToolTip is string pinTip && pinTip.Contains("收纳"), "title bar exposes a dock pin button");
+
+                var dockWork = new Rect(-5300, 0, 2000, 1100);
+                double dcx = -4500, dcy = 500;
+                long dnow = 10000;
+                bool dbuttons = false, dblocked = false, dcovered = false;
+                DockProbe.WorkArea = () => dockWork;
+                DockProbe.Cursor = () => (dcx, dcy);
+                DockProbe.Hit = (_, _) => Find<Border>("DockBar").Visibility == Visibility.Visible;
+                DockProbe.Clock = () => dnow;
+                DockProbe.ButtonsDown = () => dbuttons;
+                DockProbe.Blocked = () => dblocked;
+                DockProbe.Covered = () => dcovered;
+                Call("SyncTopmost");
+                Check(!w.Topmost, "dock test starts from a non-topmost window with the setting off");
+
+                Call("DockToEdge", DockEdge.Right);
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Collapsing && lib.DockArmed && !lib.DockCollapsed &&
+                    lib.DockEdge == "right", "dock command arms the window and starts the collapse animation");
+                var shellHost = Find<Grid>("ShellHost");
+                var dockBar = Find<Border>("DockBar");
+                Check(shellHost.Visibility == Visibility.Visible && dockBar.Visibility == Visibility.Visible &&
+                    Math.Abs(shellHost.TransformToAncestor(Find<Grid>("Root")).Transform(new Point(0, 0)).X) < 1,
+                    "collapse animation prepares the shell overlay and edge bar");
+                double dockStartWidth = w.Width;
+                dnow += 90;
+                Call("StepDockAnimation");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Collapsing && w.Width < dockStartWidth - 100 && w.Width > 28 &&
+                    shellHost.Opacity is > .18 and < 1 && dockBar.Opacity > .5,
+                    $"collapse animation shrinks toward the edge with eased content fade (width {w.Width:0.#})");
+                Shot("DockAnimating");
+                Call("SyncTopmost");
+                Check(w.Topmost || externalCover, "docking temporarily forces always-on-top even when the setting is off");
+                dnow += 100;
+                Call("StepDockAnimation");
+                var dockExpandedRight = new Rect(dockWork.Right - 1600, 50, 1600, 1000);
+                var dockBarRight = new Rect(dockWork.Right - 28, 50, 28, 1000);
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Collapsed && w.Width == 28 && w.Height == 1000 &&
+                    Math.Abs(w.Left - dockBarRight.X) < 0.01 && Math.Abs(w.Top - 50) < 0.01 && lib.DockCollapsed &&
+                    shellHost.Visibility == Visibility.Collapsed && dockBar.Visibility == Visibility.Visible &&
+                    Library.Load<Library>("library.json").DockCollapsed && Library.Load<Library>("library.json").DockArmed,
+                    "collapse finishes as a 28px edge bar and persists the docked state");
+                Shot("DockBar");
+                Call("SaveSessionNow");
+                var dockSession = Library.Load<Session>("UpdateBackup/session.json");
+                Check(dockSession.Bounds.Length == 4 && Math.Abs(dockSession.Bounds[0] - dockExpandedRight.X) < 1 &&
+                    Math.Abs(dockSession.Bounds[2] - 1600) < 1 && Math.Abs(dockSession.Bounds[3] - 1000) < 1 && !dockSession.Maximized,
+                    "session snapshot keeps the expanded bounds while collapsed");
+
+                // 悬停边条拉出
+                int dockActivations = 0;
+                void CountDockActivation(object? s, EventArgs e) => dockActivations++;
+                w.Activated += CountDockActivation;
+                dcx = dockBarRight.X + 14; dcy = 500;
+                dnow += 10; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Collapsed, "hover waits before pulling the window out");
+                dnow += 60; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Collapsed, "hover delay not elapsed keeps the bar parked");
+                dnow += 70; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Expanding, "holding the pointer on the edge bar starts the expand animation");
+                dnow += 90; Call("StepDockAnimation");
+                Check(w.Width > 100 && w.Width < 1600, "expand animation grows the window out from the edge");
+                dnow += 100; Call("StepDockAnimation");
+                w.Activated -= CountDockActivation;
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Expanded && Math.Abs(w.Left - dockExpandedRight.X) < 0.5 &&
+                    w.Width == 1600 && w.Height == 1000 && Math.Abs(w.Top - 50) < 0.5 && !lib.DockCollapsed &&
+                    shellHost.Visibility == Visibility.Visible && dockBar.Visibility == Visibility.Collapsed && w.MinWidth >= 700 &&
+                    dockActivations == 0,
+                    "hover expand restores the expanded window without stealing focus and resets the chrome");
+
+                // 自动收起：延迟、菜单/鼠标/拖放锁定
+                dcx = -100; dcy = 100;
+                dnow += 10; Call("PollDock");
+                dnow += 300; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Expanded, "pointer outside shorter than the leave delay does not collapse");
+                dblocked = true; dnow += 500; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Expanded, "open menu or dialog blocks auto collapse");
+                dblocked = false; dnow += 10; Call("PollDock");
+                dbuttons = true; dnow += 600; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Expanded, "held mouse button blocks auto collapse");
+                dbuttons = false; dnow += 10; Call("PollDock");
+                Call("LockDockDrag"); dnow += 600; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Expanded, "active WAV drag locks the dock open");
+                Call("UnlockDockDrag"); dnow += 10; Call("PollDock");
+                dnow += 499; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Expanded, "auto collapse fires only after the full leave delay");
+                dnow += 1; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Collapsing, "auto collapse starts after leaving the window for the delay");
+                dnow += 180; Call("StepDockAnimation");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Collapsed && w.Width == 28, "auto collapse finishes into the edge bar");
+
+                // 拖动＜阈值回弹，超过阈值取消收纳；取消后恢复置顶设置
+                Call("ExpandDock", false);
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Expanding, "expand can be started programmatically");
+                dnow += 180; Call("StepDockAnimation");
+                dcx = -4500; dcy = 500;
+                Call("SyncTopmost");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Expanded && (w.Topmost || externalCover),
+                    "docked expanded window stays topmost with the setting off");
+                dbuttons = true; w.Left = dockExpandedRight.X - 20; dnow += 10; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Expanded, "small drag within the threshold keeps docking during the drag");
+                dbuttons = false; dnow += 10; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Expanded && Math.Abs(w.Left - dockExpandedRight.X) < 1,
+                    "releasing a small drag snaps back flush to the edge");
+                dbuttons = true; w.Left = dockExpandedRight.X - 60; dnow += 10; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.None && !lib.DockArmed && !lib.DockCollapsed &&
+                    w.Left < dockExpandedRight.X - 50, "dragging the expanded window away cancels docking and keeps its position");
+                dbuttons = false;
+                Check(!w.Topmost, "cancelling docking restores the saved always-on-top preference");
+                Check(!Library.Load<Library>("library.json").DockArmed, "cancelled docking is persisted");
+
+                // 四个方向（即时动画）
+                lib.DockAnimMs = 0;
+                lib.DockEnabledEdges = ["right", "left", "top", "bottom"];
+                w.Left = -5000; w.Top = 50; w.Width = 1600; w.Height = 1000;
+                lib.AlwaysOnTop = false;
+                Call("DockToEdge", DockEdge.Right);
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Collapsed && w.Width == 28 && w.Height == 1000 &&
+                    Math.Abs(w.Left - (dockWork.Right - 28)) < 0.01, "right dock with zero animation lands as a full-height bar");
+                Check(w.Topmost || externalCover, "instant dock still applies temporary topmost");
+                Call("DockToEdge", DockEdge.Left);
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Collapsed && w.Width == 28 && w.Height == 1000 &&
+                    Math.Abs(w.Left - dockWork.Left) < 0.01, "left dock lands as a bar on the left work-area edge");
+                Call("DockToEdge", DockEdge.Top);
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Collapsed && w.Height == 28 && w.Width == 1600 &&
+                    Math.Abs(w.Top - dockWork.Top) < 0.01, "top dock lands as a bar on the top work-area edge");
+                Call("DockToEdge", DockEdge.Bottom);
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Collapsed && w.Height == 28 && w.Width == 1600 &&
+                    Math.Abs(w.Top - (dockWork.Bottom - 28)) < 0.01, "bottom dock lands as a bar on the bottom work-area edge");
+                Shot("DockBarHorizontal");
+                lib.DockEnabledEdges = ["right"];
+                Call("UpdateDockButton");
+                Call("DockToEdge", DockEdge.Left);
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Collapsed && Math.Abs(w.Top - (dockWork.Bottom - 28)) < 0.01 &&
+                    Find<TextBlock>("Status").Text.Contains("未启用") && Find<TextBlock>("Status").Text.Contains("左边缘"),
+                    "docking to a disabled direction is refused with a hint");
+                // 收起状态吞掉快捷键
+                var dockSource = PresentationSource.FromVisual(w);
+                bool dockSwallowed = false;
+                if (dockSource != null)
+                {
+                    var dockKeyArgs = new KeyEventArgs(Keyboard.PrimaryDevice, dockSource, Environment.TickCount, Key.Space)
+                    { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                    Call("Keys", w, dockKeyArgs);
+                    dockSwallowed = dockKeyArgs.Handled;
+                }
+                Check(dockSwallowed, "collapsed dock bar swallows keyboard shortcuts instead of acting invisibly");
+
+                // 禁用悬停 / 禁用自动收起 / 手动收起
+                lib.DockHoverExpand = false;
+                lib.DockEnabledEdges = ["right", "left", "top", "bottom"];
+                dcx = dockWork.Left + 80; dcy = dockWork.Bottom - 14;
+                dnow += 10; Call("PollDock");
+                dnow += 1000; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Collapsed, "hover expand can be disabled while the bar stays parked");
+                lib.DockHoverExpand = true;
+                dcx = -100; dcy = 100; dnow += 10; Call("PollDock");
+                dcx = dockWork.Left + 80; dcy = dockWork.Bottom - 14;
+                dnow += 10; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Collapsed, "hover countdown starts only after the pointer returns to the bar");
+                dnow += 130; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Expanded && Math.Abs(w.Height - 1000) < 1,
+                    "re-entering the bar pulls the window out again");
+                dcx = -100; dcy = 100; dnow += 10; Call("PollDock");
+                lib.DockAutoCollapse = false;
+                dnow += 5000; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Expanded, "auto collapse can be turned off without affecting manual collapse");
+                dcx = -4500; dcy = 500;
+                Call("CollapseDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Collapsed, "manual collapse still works when auto collapse is off");
+                lib.DockAutoCollapse = true;
+
+                // 布局预设取消收纳
+                w.Opacity = 0;
+                Call("HalfWindow", w, new RoutedEventArgs());
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.None && !lib.DockArmed && !lib.DockCollapsed,
+                    "layout presets cancel docking");
+                w.WindowState = WindowState.Normal;
+                w.Opacity = 1;
+                Call("ApplyScale", 100);
+                w.Left = -5000; w.Top = 50; w.Width = 1600; w.Height = 1000;
+
+                // 启动恢复：先展开，宽限后鼠标不在窗口才收起
+                lib.DockAnimMs = 180;
+                lib.DockEnabledEdges = ["right"];
+                lib.DockEdge = "right";
+                lib.DockAutoCollapse = true;
+                lib.DockHoverExpand = true;
+                lib.DockArmed = true;
+                lib.DockCollapsed = true;
+                w.MinWidth = 740; w.MinHeight = 720;
+                dnow += 1000;
+                Call("RestoreDockOnStartup");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Expanded && !lib.DockCollapsed &&
+                    Math.Abs(w.Left - dockExpandedRight.X) < 0.5 && w.Width == 1600 && w.Top == 50 &&
+                    Find<TextBlock>("Status").Text.Contains("鼠标离开后自动收起"),
+                    "startup dock restore shows the expanded window first");
+                dcx = -100; dcy = 100;
+                dnow += 1000; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Expanded, "startup grace keeps the restored window expanded while it settles");
+                dnow += 3500; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Expanded, "startup restore begins the leave countdown after the grace period");
+                dnow += 500; Call("PollDock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Collapsing, "restored docked window collapses after the mouse stays away");
+                dnow += 180; Call("StepDockAnimation");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.Collapsed && w.Width == 28 && w.Top == 50,
+                    "restored dock settles as an edge bar");
+                Call("Undock");
+                Check((DockPhase)Call("get_CurrentDockPhase")! == DockPhase.None && !w.Topmost, "undock leaves the expanded window and restores z-order");
+
+                DockProbe.WorkArea = null; DockProbe.Cursor = null; DockProbe.Hit = null; DockProbe.Clock = null;
+                DockProbe.ButtonsDown = null; DockProbe.Blocked = null; DockProbe.Covered = null;
+                lib.DockEnabledEdges = ["right"];
+                lib.DockEdge = "right";
+                lib.DockAutoCollapse = true;
+                lib.DockHoverExpand = true;
+                lib.DockLeaveMs = 500; lib.DockHoverMs = 120; lib.DockAnimMs = 180;
+                lib.DockUndockDistance = 48; lib.DockBarWidth = 28;
+                lib.DockArmed = false; lib.DockCollapsed = false; lib.DockHotkey = null;
+                lib.AlwaysOnTop = true;
+                lib.Save();
+                Call("ApplyDockPreferencesAfterEdit");
+                Call("SyncTopmost");
+                w.WindowState = WindowState.Normal;
+                w.Left = -5000; w.Top = 50; w.Width = 1600; w.Height = 1000;
+                Call("ApplyScale", 100);
+                await Task.Delay(80);
+
+                // 窗口收纳设置窗口
+                bool dockDialogDefaults = false, dockDialogBlocked = false, dockDialogSaved = false, dockDialogDone = false;
+                Exception? dockDialogError = null;
+                T? Tagged<T>(DependencyObject parent, string tag) where T : FrameworkElement
+                {
+                    for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+                    {
+                        var child = VisualTreeHelper.GetChild(parent, i);
+                        if (child is T match && match.Tag as string == tag) return match;
+                        var nested = Tagged<T>(child, tag);
+                        if (nested != null) return nested;
+                    }
+                    return null;
+                }
+                int dockDialogTries = 0;
+                var dockDialogTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+                dockDialogTimer.Tick += (_, _) =>
+                {
+                    if (dockDialogDone) { dockDialogTimer.Stop(); return; }
+                    var dlg = app.Windows.OfType<Window>().FirstOrDefault(x => x != w && x.Title == "窗口收纳设置");
+                    if (dlg == null) { if (++dockDialogTries > 40) dockDialogTimer.Stop(); return; }
+                    try
+                    {
+                        dlg.UpdateLayout();
+                        var shot = new RenderTargetBitmap((int)dlg.ActualWidth, (int)dlg.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                        shot.Render(dlg);
+                        var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(shot));
+                        using (var output = File.Create("DockSettings.png")) enc.Save(output);
+                        var edgeRight = Tagged<CheckBox>(dlg, "dock-edge-right");
+                        var edgeLeft = Tagged<CheckBox>(dlg, "dock-edge-left");
+                        var leaveBox = Tagged<TextBox>(dlg, "dock-leave-ms");
+                        var hoverBox = Tagged<TextBox>(dlg, "dock-hover-ms");
+                        var animBox = Tagged<TextBox>(dlg, "dock-anim-ms");
+                        var undockBox = Tagged<TextBox>(dlg, "dock-undock-px");
+                        var barBox = Tagged<TextBox>(dlg, "dock-bar-px");
+                        var autoBox = Tagged<CheckBox>(dlg, "dock-auto-collapse");
+                        var hoverCheck = Tagged<CheckBox>(dlg, "dock-hover-expand");
+                        var saveBtn = Tagged<Button>(dlg, "dock-save");
+                        dockDialogDefaults = edgeRight?.IsChecked == true && edgeLeft?.IsChecked == false &&
+                            leaveBox?.Text == "500" && hoverBox?.Text == "120" && animBox?.Text == "180" &&
+                            undockBox?.Text == "48" && barBox?.Text == "28" && autoBox?.IsChecked == true &&
+                            hoverCheck?.IsChecked == true && dlg.ActualWidth >= 700 && dlg.ActualHeight >= 600;
+                        if (saveBtn == null || edgeRight == null || edgeLeft == null) { dlg.Close(); return; }
+                        edgeRight.IsChecked = false;
+                        saveBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        dockDialogBlocked = dlg.IsVisible;
+                        edgeRight.IsChecked = true;
+                        edgeLeft.IsChecked = true;
+                        if (leaveBox != null) leaveBox.Text = "700";
+                        if (hoverBox != null) hoverBox.Text = "90";
+                        if (animBox != null) animBox.Text = "140";
+                        if (undockBox != null) undockBox.Text = "60";
+                        if (barBox != null) barBox.Text = "34";
+                        if (autoBox != null) autoBox.IsChecked = false;
+                        saveBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        var savedDock = Library.Load<Library>("library.json");
+                        dockDialogSaved = !dlg.IsVisible && savedDock.DockEnabledEdges.SequenceEqual(["left", "right"]) &&
+                            savedDock.DockLeaveMs == 700 && savedDock.DockHoverMs == 90 && savedDock.DockAnimMs == 140 &&
+                            savedDock.DockUndockDistance == 60 && savedDock.DockBarWidth == 34 && !savedDock.DockAutoCollapse &&
+                            savedDock.DockHoverExpand && savedDock.DockHotkey == null && !savedDock.DockArmed;
+                        dockDialogDone = true;
+                    }
+                    catch (Exception ex) { dockDialogError = ex; }
+                    finally
+                    {
+                        dockDialogTimer.Stop();
+                        if (dlg.IsVisible) dlg.Close();
+                    }
+                };
+                dockDialogTimer.Start();
+                Call("ShowDockSettings");
+                if (dockDialogError != null) throw new Exception("dock settings dialog failed", dockDialogError);
+                Check(dockDialogDefaults, "dock settings dialog opens with documented defaults");
+                Check(dockDialogBlocked, "dock settings refuses to save with no enabled direction");
+                Check(dockDialogSaved && dockDialogDone, "dock settings save directions, timings, flags and bar width to disk");
             }
             catch (Exception e) { error = e; }
             finally { w.Close(); }
