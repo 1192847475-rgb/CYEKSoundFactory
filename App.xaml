@@ -1,17 +1,13 @@
 <Application x:Class="CYEKSoundFactory.App" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 <Application.Resources>
-    <SolidColorBrush x:Key="Mint" Color="#5CE1C0"/>
-    <SolidColorBrush x:Key="Amber" Color="#FFB365"/>
-    <SolidColorBrush x:Key="Dim" Color="#97A3B3"/>
-    <SolidColorBrush x:Key="Line" Color="#30353F"/>
     <FontFamily x:Key="Icons">Segoe MDL2 Assets</FontFamily>
     <Style TargetType="TextBlock">
         <Setter Property="VerticalAlignment" Value="Center"/>
         <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
     </Style>
     <Style TargetType="Control" x:Key="BaseButton">
-        <Setter Property="Background" Value="#292E38"/>
-        <Setter Property="Foreground" Value="#D5DCE6"/>
+        <Setter Property="Background" Value="{DynamicResource ButtonBg}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextInk}"/>
         <Setter Property="BorderBrush" Value="Transparent"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="FontSize" Value="13"/>
@@ -23,11 +19,11 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ButtonBase">
-                    <Border x:Name="bg" CornerRadius="5" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+                    <Border x:Name="bg" CornerRadius="{DynamicResource ButtonRadius}" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
                         <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bg" Property="BorderBrush" Value="#8594A6"/></Trigger>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bg" Property="BorderBrush" Value="{DynamicResource Outline}"/></Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter TargetName="bg" Property="Opacity" Value=".4"/></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -38,7 +34,7 @@
     <Style TargetType="ToggleButton" BasedOn="{StaticResource BaseButton}">
         <Style.Triggers>
             <Trigger Property="IsChecked" Value="True">
-                <Setter Property="Background" Value="#21413E"/><Setter Property="Foreground" Value="{StaticResource Mint}"/>
+                <Setter Property="Background" Value="{DynamicResource Selected}"/><Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
             </Trigger>
         </Style.Triggers>
     </Style>
@@ -50,42 +46,42 @@
         <Setter Property="Width" Value="10"/>
         <Setter Property="Template">
             <Setter.Value><ControlTemplate TargetType="ScrollBar">
-                <Grid Background="#171A21"><Track x:Name="PART_Track" IsDirectionReversed="True">
+                <Grid Background="{DynamicResource ListBg}"><Track x:Name="PART_Track" IsDirectionReversed="True">
                     <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0"/></Track.DecreaseRepeatButton>
-                    <Track.Thumb><Thumb MinHeight="24"><Thumb.Template><ControlTemplate><Border Background="#48515F" Margin="2" CornerRadius="3"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+                    <Track.Thumb><Thumb MinHeight="24"><Thumb.Template><ControlTemplate><Border Background="{DynamicResource Outline}" Margin="2" CornerRadius="3"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
                     <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0"/></Track.IncreaseRepeatButton>
                 </Track></Grid>
             </ControlTemplate></Setter.Value>
         </Setter>
     </Style>
     <Style TargetType="TreeViewItem">
-        <Setter Property="Foreground" Value="#CAD2DD"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextInk}"/>
         <Setter Property="Padding" Value="4,9"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="IsExpanded" Value="True"/>
     </Style>
     <Style TargetType="DataGridCell">
-        <Setter Property="Foreground" Value="#C9D0DA"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextInk}"/>
         <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Padding" Value="0"/>
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="DataGridCell">
             <Border Background="Transparent" Padding="10,0"><ContentPresenter VerticalAlignment="Center"/></Border>
         </ControlTemplate></Setter.Value></Setter>
-        <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Foreground" Value="#84F1D8"/></Trigger></Style.Triggers>
+        <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Foreground" Value="{DynamicResource SelectedInk}"/></Trigger></Style.Triggers>
     </Style>
     <Style TargetType="DataGridRow">
         <Setter Property="BorderThickness" Value="3,0,0,1"/>
-        <Setter Property="BorderBrush" Value="#20242D"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
         <Style.Triggers>
-            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#272E38"/></Trigger>
-            <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#203C3C"/><Setter Property="BorderBrush" Value="{StaticResource Mint}"/><Setter Property="BorderThickness" Value="3,0,0,0"/></Trigger>
+            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+            <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{DynamicResource Selected}"/><Setter Property="BorderBrush" Value="{DynamicResource AccentInk}"/><Setter Property="BorderThickness" Value="3,0,0,0"/></Trigger>
         </Style.Triggers>
     </Style>
     <Style TargetType="DataGridColumnHeader">
-        <Setter Property="Background" Value="#20242C"/><Setter Property="Foreground" Value="{StaticResource Dim}"/>
+        <Setter Property="Background" Value="{DynamicResource HeaderBg}"/><Setter Property="Foreground" Value="{DynamicResource Dim}"/>
         <Setter Property="Padding" Value="10,0"/><Setter Property="FontSize" Value="13"/>
-        <Setter Property="BorderThickness" Value="0,0,1,1"/><Setter Property="BorderBrush" Value="#30353F"/>
+        <Setter Property="BorderThickness" Value="0,0,1,1"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
         <Setter Property="Cursor" Value="Hand"/>
     </Style>
 </Application.Resources>

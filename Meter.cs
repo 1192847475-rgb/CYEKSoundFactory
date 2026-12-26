@@ -41,7 +41,7 @@ public sealed class MeterView : FrameworkElement
         if (loudness == values.Lufs && peak == next) return;
         loudness = values.Lufs; peak = next; InvalidateVisual();
     }
-    static readonly Brush Track = Paint.Color("#353D49"), Red = Paint.Color("#FF6669");
+    static readonly Brush Track = Themes.Ink("Track"), Red = Themes.Ink("MeterRed");
     protected override void OnRender(DrawingContext dc)
     {
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
@@ -53,7 +53,7 @@ public sealed class MeterView : FrameworkElement
             for (int i = 0; i < bars; i++)
             {
                 double threshold = -60 + 60.0 * (i + 1) / bars;
-                Brush ink = threshold > value ? Track : threshold >= (warn == 0 ? 0 : -9) ? Red : threshold > (warn == 0 ? -8 : -18) ? Paint.Amber : Paint.Mint;
+                Brush ink = threshold > value ? Track : threshold >= (warn == 0 ? 0 : -9) ? Red : threshold > (warn == 0 ? -8 : -18) ? Themes.Ink("Warning") : Themes.Ink("MeterOk");
                 dc.DrawRectangle(ink, null, new Rect(54 + i * 5, y - 3, 3.6, 6));
             }
             Paint.Text(dc, this, double.IsNegativeInfinity(value) ? "−∞" : value.ToString("0.0"), ActualWidth - 27, y - 8, value >= warn ? Red : Paint.White, 12, true);

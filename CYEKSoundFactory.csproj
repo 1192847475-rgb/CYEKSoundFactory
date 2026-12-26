@@ -6,9 +6,9 @@
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <ApplicationIcon>Factory.ico</ApplicationIcon>
-    <Version>0.1.4-beta</Version>
-    <InformationalVersion>v0.1.4beta</InformationalVersion>
+    <ApplicationIcon>Icons\10-CY-Layers.ico</ApplicationIcon>
+    <Version>0.1.5-beta</Version>
+    <InformationalVersion>v0.1.5beta</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
@@ -17,6 +17,7 @@
     <PackageReference Include="SoundTouch.Net" Version="2.3.2" />
     <None Update="NAudio-LICENSE.txt;THIRD-PARTY.md" CopyToOutputDirectory="PreserveNewest" />
     <None Update="native\*" CopyToOutputDirectory="PreserveNewest" TargetPath="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Icons\*.ico" LogicalName="Icons/%(Filename)%(Extension)" />
     <Compile Remove="tests\**" />
     <None Remove="tests\**" />
     <Page Remove="tests\**" />

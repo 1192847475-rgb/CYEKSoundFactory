@@ -113,8 +113,22 @@ public static class DockMotions
         t => 1 - Math.Pow(1 - Math.Clamp(t, 0, 1), 4),
         ScaleMin: 0.965, OpacityMin: 0.18, Drift: 26);
 
-    // Reserved for the upcoming theme system; the dock reads this when an
-    // animation starts so a theme switch only needs to replace this reference.
+    public static readonly DockMotion[] All = [Default,
+        new("spring", "弹性回弹", Default.Ease, .935, .24, 22),
+        new("fade", "静默淡入", t => t*t*(3-2*t), 1, .05, 0),
+        new("slide", "边缘滑入", t => 1 - Math.Pow(1-t,3), 1, 1, 68),
+        new("none", "即时切换", t => t, 1, 1, 0)];
+    public static DockMotion Resolve(ThemeStyle theme, string? id, bool reduced) => reduced ? All[^1] :
+        All.FirstOrDefault(m => m.Id == id) ?? All.First(m => m.Id == theme.Motion);
+    public static int Recommended(string id) => id switch { "spring" => 220, "fade" => 150, "slide" => 200, "none" => 0, _ => 180 };
+    public static (double Scale, double Opacity, double Drift) Content(DockMotion m, double t, bool expand)
+    {
+        double e = m.Ease(Math.Clamp(t,0,1));
+        double hidden = expand ? 1-e : e;
+        // Only the content springs. Native window bounds and alpha never overshoot.
+        double bounce = expand && m.Id == "spring" ? .041*Math.Sin(3*Math.PI*(t-.28))*Math.Sin(Math.PI*t) : 0;
+        return (1-(1-m.ScaleMin)*hidden+bounce, Math.Clamp(1-(1-m.OpacityMin)*hidden,0,1), m.Drift*hidden);
+    }
     public static DockMotion Active { get; set; } = Default;
 }
 

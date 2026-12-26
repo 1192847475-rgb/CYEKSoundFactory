@@ -215,7 +215,7 @@ public partial class MainWindow
     internal void UpdateDockButton()
     {
         if (DockPin == null) return;
-        DockPin.Foreground = dockPhase == DockPhase.None ? Paint.Color("#D5DCE6") : Paint.Mint;
+        DockPin.Foreground = dockPhase == DockPhase.None ? Themes.Ink("TextInk") : Paint.Mint;
         DockPin.ToolTip = dockPhase switch
         {
             DockPhase.Collapsed => "展开窗口（右键：取消收纳 / 设置）",
@@ -474,7 +474,7 @@ public partial class MainWindow
         dockAnimContentSize = contentSize;
         dockAnimExpand = expanding;
         dockAnimMotion = DockMotions.Active;
-        dockAnimMs = library.DockAnimMs;
+        dockAnimMs = dockAnimMotion.Id == "none" ? 0 : library.DockAnimMs;
         dockAnimStart = DockNow();
         MinWidth = 0;
         MinHeight = 0;
@@ -575,19 +575,7 @@ public partial class MainWindow
         var rect = DockGeometry.Lerp(dockAnimFrom, dockAnimTo, e);
         ApplyWindowRect(rect);
         var (ox, oy) = DockGeometry.Outward(dockEdge);
-        double scale, opacity, drift;
-        if (dockAnimExpand)
-        {
-            scale = motion.ScaleMin + (1 - motion.ScaleMin) * e;
-            opacity = motion.OpacityMin + (1 - motion.OpacityMin) * e;
-            drift = motion.Drift * (1 - e);
-        }
-        else
-        {
-            scale = 1 - (1 - motion.ScaleMin) * e;
-            opacity = 1 - (1 - motion.OpacityMin) * e;
-            drift = motion.Drift * e;
-        }
+        var (scale, opacity, drift) = DockMotions.Content(motion, t, dockAnimExpand);
         dockAnimScale ??= new ScaleTransform(1, 1);
         dockAnimShift ??= new TranslateTransform();
         dockAnimScale.ScaleX = dockAnimScale.ScaleY = scale;
@@ -702,21 +690,11 @@ public partial class MainWindow
             Margin = vertical ? new Thickness(0, 0, 0, 7) : new Thickness(0, 0, 8, 0),
             IsHitTestVisible = false
         };
-        var canvas = new Canvas { Width = 32, Height = 27 };
-        canvas.Children.Add(new System.Windows.Shapes.Path
-        {
-            Data = Geometry.Parse("M1,11 L1,16 M7,6 L7,21 M13,1 L13,26 M19,9 L19,18 M25,4 L25,23 M31,11 L31,16"),
-            Stroke = Paint.Mint,
-            StrokeThickness = 3.2,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round
-        });
-        wave.Child = canvas;
+        wave.Child = new Image { Width = 20, Height = 20, Source = BrandIcon.Source };
         var text = new TextBlock
         {
             Text = vertical ? "音\n效\n工\n厂" : "音效工厂",
-            Foreground = Paint.Color("#C6D2DF"),
+            Foreground = Themes.Ink("TextInk"),
             FontSize = vertical ? 11 : 12,
             FontWeight = FontWeights.SemiBold,
             TextAlignment = TextAlignment.Center,

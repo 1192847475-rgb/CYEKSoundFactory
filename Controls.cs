@@ -7,13 +7,12 @@ namespace CYEKSoundFactory;
 
 static class Paint
 {
-    public static SolidColorBrush Color(string hex)
-    {
-        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
-        brush.Freeze(); return brush;
-    }
-    public static readonly Brush Mint = Color("#5CE1C0"), Amber = Color("#FFB365"), Dim = Color("#98A6B9"),
-        Line = Color("#313944"), Bg = Color("#11141A"), White = Color("#E5EAF2");
+    public static Brush Mint => Themes.Ink("AccentInk");
+    public static Brush Amber => Themes.Ink("Warning");
+    public static Brush Dim => Themes.Ink("Dim");
+    public static Brush Line => Themes.Ink("GridInk");
+    public static Brush Bg => Themes.Ink("Plot");
+    public static Brush White => Themes.Ink("TextInk");
     public static void Text(DrawingContext dc, Visual owner, string text, double x, double y, Brush brush, double size = 11, bool centered = false)
     {
         var t = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
@@ -35,6 +34,7 @@ public class WaveView : FrameworkElement
     bool export, selecting;
     DrawingGroup? cached;
     Size cachedSize;
+    internal void RefreshStyle() { cached = null; InvalidateVisual(); }
     public void Set(Clip? clip, bool reset = true)
     {
         Audio = clip; cached = null;
@@ -67,7 +67,7 @@ public class WaveView : FrameworkElement
         if (w < 2 || h < 20) return;
         dc.PushClip(new RectangleGeometry(new Rect(RenderSize)));
         dc.DrawRectangle(Paint.Bg, null, new Rect(RenderSize));
-        var accent = Factory ? Paint.Amber : Paint.Mint;
+        var accent = Themes.Ink(Factory ? "RackInk" : "PreviewInk");
         if (Audio is { } clip)
         {
             if (cached == null || cachedSize != RenderSize)
@@ -79,6 +79,7 @@ public class WaveView : FrameworkElement
                     double height = (h - 16) / clip.Channels;
                     int div = Math.Max(2, (int)(w / 82));
                     var line = new Pen(Paint.Line, .7);
+                    if (Themes.Current.Id == "paper") line.DashStyle = DashStyles.Dash;
                     for (int i = 0; i <= div; i++)
                     {
                         double x = w * i / div;
@@ -103,20 +104,20 @@ public class WaveView : FrameworkElement
                         }
                     }
                 }
-                cached.Freeze();
+                // Keep the shared theme brushes mutable; geometry is reused across color changes.
             }
             dc.DrawDrawing(cached);
             if (Selected)
             {
                 double a = X(A), b = X(B);
-                dc.DrawRectangle(Paint.Color("#990B0D12"), null, new(0, 0, Math.Max(0, a), h - 16));
-                dc.DrawRectangle(Paint.Color("#990B0D12"), null, new(b, 0, Math.Max(0, w - b), h - 16));
-                dc.DrawRectangle(Paint.Color(Factory ? "#24FFB365" : "#245CE1C0"), new Pen(accent, 1), new(a, 0, b - a, h - 16));
+                dc.DrawRectangle(Themes.Ink("Mask"), null, new(0, 0, Math.Max(0, a), h - 16));
+                dc.DrawRectangle(Themes.Ink("Mask"), null, new(b, 0, Math.Max(0, w - b), h - 16));
+                dc.DrawRectangle(Themes.Ink(Factory ? "RackFill" : "PreviewFill"), new Pen(accent, 1), new(a, 0, b - a, h - 16));
                 foreach (double p in new[] { a, b }) dc.DrawRectangle(accent, null, new(p - 2, 0, 4, 10));
             }
             if (mark >= 0) dc.DrawLine(new Pen(Paint.White, 1.4), new(X(mark), 0), new(X(mark), h - 16));
             if (head >= 0 && (mark < 0 || Math.Abs(head - mark) > 1e-6))
-                dc.DrawLine(new Pen(Paint.Color("#FFD54A"), 1.7), new(X(head), 0), new(X(head), h - 16));
+                dc.DrawLine(new Pen(Themes.Ink("CursorInk"), 1.7), new(X(head), 0), new(X(head), h - 16));
         }
         else Paint.Text(dc, this, "选择一个音效以预览", w / 2, h / 2 - 9, Paint.Dim, 13, true);
         dc.Pop();
@@ -169,7 +170,7 @@ public class Dial : FrameworkElement
     public double Default { get; set; }
     public double Step { get; set; } = .01;
     public bool Log { get; set; }
-    public string Tint { get; set; } = "#FFB365";
+    public string Tint { get; set; } = "RackInk";
     public Func<double, string> Format { get; set; } = x => x.ToString("0.00");
     public double Value { get; private set; }
     public event Action? Changed;
@@ -217,7 +218,7 @@ public class Dial : FrameworkElement
     protected override void OnRender(DrawingContext dc)
     {
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
-        var ink = Paint.Color(Tint);
+        var ink = Themes.Ink(Tint);
         double cx = ActualWidth * .5, cy = ActualHeight * .5, r = Math.Min(26, Math.Min(cx - 7, cy - 22));
         if (r < 3) return;
         Point At(double t, double radius) => new(cx + Math.Sin((t - .5) * 4.72) * radius, cy - Math.Cos((t - .5) * 4.72) * radius);
@@ -233,9 +234,26 @@ public class Dial : FrameworkElement
             dc.DrawGeometry(null, new Pen(brush, 2.6) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, path);
         }
         var f = Fraction(Value); var zero = Min < 0 ? Fraction(0) : 0;
-        Arc(0, 1, Paint.Color("#414958")); Arc(Math.Min(zero, f), Math.Max(zero, f), ink);
-        dc.DrawEllipse(Paint.Color("#2C323D"), new Pen(Paint.Bg, 1), new(cx, cy), r - 3, r - 3);
+        if (Themes.Current.Id == "paper")
+        {
+            var corners = new Pen(ink, 2.5);
+            foreach (int dx in new[] {-1,1}) foreach (int dy in new[] {-1,1})
+            {
+                var pt = new Point(cx + dx*r, cy + dy*r);
+                dc.DrawLine(corners,pt,new Point(pt.X-dx*r*.45,pt.Y));
+                dc.DrawLine(corners,pt,new Point(pt.X,pt.Y-dy*r*.45));
+            }
+            dc.PushOpacity(.22);
+            dc.DrawRectangle(ink,null,new Rect(cx-r,cy+r-2*r*f,2*r,2*r*f));
+            dc.Pop();
+            dc.DrawLine(new Pen(ink,1.4),new(cx-r,cy+r-2*r*f),new(cx+r,cy+r-2*r*f));
+        }
+        else
+        {
+        Arc(0, 1, Themes.Ink("Track")); Arc(Math.Min(zero, f), Math.Max(zero, f), ink);
+        dc.DrawEllipse(Themes.Ink("ButtonBg"), new Pen(Paint.Bg, 1), new(cx, cy), r - 3, r - 3);
         dc.DrawLine(new Pen(ink, 2), At(f, r * .43), At(f, r - 4));
+        }
         Paint.Text(dc, this, Label, cx, cy - r - 21, Paint.White, 13, true);
         Paint.Text(dc, this, Format(Value), cx, cy + r, ink, 13, true);
     }

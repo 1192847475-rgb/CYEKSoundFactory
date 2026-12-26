@@ -62,7 +62,7 @@ public partial class MainWindow
             SizeToContent = SizeToContent.Height,
             Width = 560,
             Title = "标签与备注",
-            Background = Paint.Color("#1B1F28"),
+            Background = Themes.Ink("Panel"),
             Foreground = Paint.White,
             Content = panel,
             ShowInTaskbar = false,
@@ -81,17 +81,17 @@ public partial class MainWindow
         {
             var frame = new Border
             {
-                Background = Paint.Color("#11141B"), BorderBrush = Paint.Color("#363D4A"),
+                Background = Themes.Ink("Plot"), BorderBrush = Themes.Ink("Line"),
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5), Child = box
             };
             box.Background = Brushes.Transparent; box.BorderThickness = new Thickness(0);
             box.GotKeyboardFocus += (_, _) => frame.BorderBrush = Paint.Mint;
-            box.LostKeyboardFocus += (_, _) => frame.BorderBrush = Paint.Color("#363D4A");
+            box.LostKeyboardFocus += (_, _) => frame.BorderBrush = Themes.Ink("Line");
             return frame;
         }
         var tagBox = new TextBox
         {
-            Text = string.Join("  ", item.Tags), Foreground = Paint.White, CaretBrush = Brushes.White,
+            Text = string.Join("  ", item.Tags), Foreground = Paint.White, CaretBrush = Paint.White,
             Padding = new Thickness(8, 6, 8, 6), FontSize = 14
         };
         panel.Children.Add(Frame(tagBox));
@@ -101,7 +101,7 @@ public partial class MainWindow
         {
             Text = item.Note ?? "", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 110,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Foreground = Paint.White,
-            CaretBrush = Brushes.White, Padding = new Thickness(8, 6, 8, 6), FontSize = 14
+            CaretBrush = Paint.White, Padding = new Thickness(8, 6, 8, 6), FontSize = 14
         };
         panel.Children.Add(Frame(noteBox));
         var favorite = new CheckBox
@@ -112,7 +112,7 @@ public partial class MainWindow
         panel.Children.Add(favorite);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var cancel = new Button { Content = "取消", Width = 92, Height = 34, IsCancel = true, Margin = new Thickness(0, 0, 8, 0) };
-        var save = new Button { Content = "保存", Width = 92, Height = 34, IsDefault = true, Background = Paint.Mint, Foreground = Paint.Bg, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0) };
+        var save = new Button { Content = "保存", Width = 92, Height = 34, IsDefault = true, Background = Themes.Ink("Accent"), Foreground = Themes.Ink("OnAccent"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0) };
         save.Click += (_, _) => dialog.DialogResult = true;
         buttons.Children.Add(cancel); buttons.Children.Add(save);
         panel.Children.Add(buttons);

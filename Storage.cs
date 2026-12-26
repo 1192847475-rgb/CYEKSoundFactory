@@ -32,7 +32,7 @@ public partial class MainWindow
         Width = width,
         Height = height,
         Title = title,
-        Background = Paint.Color("#1B1F28"),
+        Background = Themes.Ink("Panel"),
         Foreground = Paint.White,
         Content = content,
         ShowInTaskbar = false,
@@ -57,9 +57,9 @@ public partial class MainWindow
             Margin = new Thickness(0, 10, 0, 14),
             Height = 30,
             Foreground = Paint.White,
-            Background = Paint.Color("#11141B"),
-            BorderBrush = Paint.Color("#3A4350"),
-            CaretBrush = Brushes.White,
+            Background = Themes.Ink("Plot"),
+            BorderBrush = Themes.Ink("Line"),
+            CaretBrush = Paint.White,
             Padding = new Thickness(6, 0, 6, 0),
             VerticalContentAlignment = VerticalAlignment.Center
         };
@@ -306,7 +306,7 @@ public partial class MainWindow
             Height = 208,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Background = Paint.Color("#151922"),
+            Background = Themes.Ink("ListBg"),
             Padding = new Thickness(10, 4, 10, 4)
         };
         DockPanel.SetDock(locationScroll, Dock.Top);
@@ -325,7 +325,7 @@ public partial class MainWindow
             Content = fileList,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Background = Paint.Color("#151922"),
+            Background = Themes.Ink("ListBg"),
             Padding = new Thickness(10, 6, 10, 6)
         };
         panel.Children.Add(fileScroll);
@@ -460,7 +460,7 @@ public partial class MainWindow
                 }
                 catch { }
 
-                var row = new Border { BorderBrush = Paint.Color("#2A303B"), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 7, 2, 7) };
+                var row = new Border { BorderBrush = Themes.Ink("ButtonBg"), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 7, 2, 7) };
                 var grid = new Grid();
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -548,7 +548,7 @@ public partial class MainWindow
             foreach (var raw in entries.Take(ExportManager.MaxListed))
             {
                 var entry = raw;
-                var row = new Border { BorderBrush = Paint.Color("#2A303B"), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 7, 2, 7) };
+                var row = new Border { BorderBrush = Themes.Ink("ButtonBg"), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 7, 2, 7) };
                 var grid = new Grid();
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -657,7 +657,7 @@ public partial class MainWindow
             Content = historyList,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Background = Paint.Color("#151922"),
+            Background = Themes.Ink("ListBg"),
             Padding = new Thickness(10, 4, 10, 4)
         };
         panel.Children.Add(scroll);
@@ -688,7 +688,7 @@ public partial class MainWindow
             {
                 var path = raw;
                 bool current = string.Equals(path, library.ProjectDirectory, StringComparison.OrdinalIgnoreCase);
-                var row = new Border { BorderBrush = Paint.Color("#2A303B"), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 7, 2, 7) };
+                var row = new Border { BorderBrush = Themes.Ink("ButtonBg"), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 7, 2, 7) };
                 var grid = new Grid();
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

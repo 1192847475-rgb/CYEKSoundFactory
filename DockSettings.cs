@@ -16,9 +16,9 @@ public partial class MainWindow
             Width = 66,
             Height = 28,
             Foreground = Paint.White,
-            Background = Paint.Color("#11141B"),
-            BorderBrush = Paint.Color("#3A4350"),
-            CaretBrush = Brushes.White,
+            Background = Themes.Ink("Plot"),
+            BorderBrush = Themes.Ink("Line"),
+            CaretBrush = Paint.White,
             Padding = new Thickness(6, 0, 6, 0),
             VerticalContentAlignment = VerticalAlignment.Center,
             HorizontalContentAlignment = HorizontalAlignment.Center,
@@ -39,7 +39,7 @@ public partial class MainWindow
     static Border DockSeparator() => new()
     {
         Height = 1,
-        Background = Paint.Color("#2A303B"),
+        Background = Themes.Ink("ButtonBg"),
         Margin = new Thickness(0, 12, 0, 10)
     };
 
@@ -138,7 +138,7 @@ public partial class MainWindow
         [
             ("离开后延迟（毫秒）", leaveBox, "0 – 5000", "鼠标离开窗口多久后开始收起"),
             ("悬停拉出延迟（毫秒）", hoverBox, "0 – 2000", "鼠标在边条上停留多久后拉出"),
-            ("收纳 / 展开动画（毫秒，0 关闭）", animBox, "0 – 2000", "默认 180 毫秒，Apple 式轻推动效"),
+            ("收纳 / 展开动画（毫秒，0 关闭）", animBox, "0 – 2000", "默认 180 毫秒，可在「主题设置」中选择动效"),
             ("拖动离开边缘（像素）后取消收纳", undockBox, "0 – 500", "展开态把窗口拖离边缘超过此距离即退出收纳"),
             ("边条宽度（像素）", barBox, "16 – 96", "收起后贴在屏幕边缘的细条厚度")
         ];

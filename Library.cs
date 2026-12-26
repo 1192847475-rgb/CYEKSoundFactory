@@ -161,6 +161,10 @@ public class Library
     public bool HideNotes { get; set; }
     public bool AlwaysOnTop { get; set; } = true;
     public bool AutoUpdate { get; set; } = true;
+    public Dictionary<string, ThemeColors> ThemeOverrides { get; set; } = [];
+    public string? MotionId { get; set; }
+    public bool ReduceMotion { get; set; }
+    public string ThemeId { get; set; } = "mint";
     public int UiPercent { get; set; } = 100;
     // 窗口收纳：贴边停靠、鼠标离开自动收起、悬停边条拉出。
     public string DockEdge { get; set; } = "right";
@@ -253,6 +257,7 @@ public class Library
         ReaperResourceDir = string.IsNullOrWhiteSpace(ReaperResourceDir) ? null : ExportStorage.NormPath(ReaperResourceDir);
         if (ExportRetentionDays <= 0) ExportRetentionDays = 30;
         ExportRetentionDays = Math.Clamp(ExportRetentionDays, 1, 3650);
+        Themes.Normalize(this);
         DockPrefs.Sanitize(this);
     }
     public static T Load<T>(string name) where T : new()
@@ -489,7 +494,7 @@ public class Stars : FrameworkElement
                     if (k == 0) g.BeginFigure(p, true, true); else g.LineTo(p, true, false);
                 }
             }
-            dc.DrawGeometry(i < item.Rating ? Paint.Amber : null, new Pen(i < item.Rating ? Paint.Amber : Paint.Color("#586271"), 1), shape);
+            dc.DrawGeometry(i < item.Rating ? Paint.Amber : null, new Pen(i < item.Rating ? Paint.Amber : Themes.Ink("Outline"), 1), shape);
         }
     }
 }
@@ -521,7 +526,7 @@ public class Heart : FrameworkElement
             g.BezierTo(new Point(ox + 13.5 * s, oy + .5 * s), new Point(ox + 19.5 * s, oy + 1.5 * s), new Point(ox + 19.5 * s, oy + 6 * s), true, false);
             g.BezierTo(new Point(ox + 19.5 * s, oy + 8 * s), new Point(ox + 18 * s, oy + 12 * s), new Point(ox + 10 * s, oy + 17.5 * s), true, false);
         }
-        dc.DrawGeometry(item.Favorite ? Paint.Amber : null, new Pen(item.Favorite ? Paint.Amber : Paint.Color("#586271"), 1.4), shape);
+        dc.DrawGeometry(item.Favorite ? Paint.Amber : null, new Pen(item.Favorite ? Paint.Amber : Themes.Ink("Outline"), 1.4), shape);
     }
 }
 
@@ -579,7 +584,7 @@ public class Spark : FrameworkElement
         float max = 0;
         foreach (float v in values) if (v > max) max = v;
         if (max <= 0) return;
-        var pen = new Pen(Paint.Color("#7F9DAD"), Math.Max(1, ActualWidth / bins - .45));
+        var pen = new Pen(Themes.Ink("Thumbnail"), Math.Max(1, ActualWidth / bins - .45));
         // Stack one row per channel (left on top for stereo), sharing the scale
         // so quieter channels still read as quieter.
         double band = ActualHeight / ch, scale = Math.Max(.01, (band / 2 - 1) / max);

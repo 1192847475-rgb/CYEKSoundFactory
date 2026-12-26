@@ -143,7 +143,19 @@ public partial class MainWindow
                 foreach (int n in new[] { 70, 80, 90, 100, 110, 125 })
                     Add($"界面缩放    {n}%", () => { ApplyScale(n); SaveLibrary(); }, library.UiPercent == n);
                 break;
+            case "Theme":
+                foreach (var style in Themes.All)
+                    Add(style.Name, () => ChangeTheme(style.Id), library.ThemeId == style.Id);
+                Sep();
+                var motions = Sub("收纳动效");
+                Child(motions, "跟随主题", () => ChangeMotion(null), library.MotionId == null);
+                foreach (var motion in DockMotions.All)
+                    Child(motions, motion.Label, () => ChangeMotion(motion.Id), library.MotionId == motion.Id);
+                Add("减少动态效果", () => { library.ReduceMotion = !library.ReduceMotion; ApplyAppearance(); SaveLibrary(); }, library.ReduceMotion);
+                Add("软件图标…", ShowIconPicker);
+                Add("主题设置…", ShowThemeSettings); break;
             case "Settings":
+                Add("软件图标…", ShowIconPicker);
                 Add("选择时自动试听", () => { Auto.IsChecked = !library.Auto; AutoChanged(this, e); }, library.Auto);
                 Add("启动时检查更新", () => { library.AutoUpdate = !library.AutoUpdate; SaveLibrary(); }, library.AutoUpdate);
                 Add("启动时显示版本说明", () => { library.HideNotes = !library.HideNotes; SaveLibrary(); }, !library.HideNotes);

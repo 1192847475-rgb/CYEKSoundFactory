@@ -47,6 +47,16 @@ class Checks
         AppContext.SetData("TestHome", home);
         try
         {
+            if (args.SequenceEqual(["--icons"]) || args.Contains("--themes")) { RunWindow(home); return 0; }
+            if (args.Length == 3 && args[0] == "--package")
+            {
+                var release = Updates.Select(File.ReadAllText(args[1]))!;
+                Check(release.Tag == Updates.Tag && release.File == Path.GetFileName(args[2]) &&
+                    release.Bytes == new FileInfo(args[2]).Length, "release manifest");
+                Updates.Validate(args[2],release.Digest);
+                Check(true,"checksum and update file list");
+                return 0;
+            }
             var input = new Clip("Tone", Enumerable.Range(0, 48000).Select(i => (float)(.6 * Math.Sin(i * 2 * Math.PI * 440 / 48000))).ToArray(), 48000, 1);
             var stereo = new Clip("Stereo", [.1f, .2f, .3f, .4f, .5f, .6f], 96000, 2);
             var rev = Engine.Render(stereo, new(Reverse: true));
@@ -96,6 +106,7 @@ class Checks
             Check(peakedDb > flatDb + 10, $"cut Q shapes response at cutoff ({flatDb:0.0} -> {peakedDb:0.0} dB)");
             var hits = new Clip("TwoHits", [.. input.Data[..4000], .. new float[9000], .. input.Data[..4000]], 48000, 1);
             Check(hits.Regions().Count == 2, "two one-shots");
+            if (!args.Contains("--offline"))
             using (var device = new CYEKSoundFactory.Monitor())
             {
                 device[false].Volume = 0;
@@ -334,7 +345,8 @@ class Checks
             Check(Updates.Order("v0.1beta") < Updates.Order("v0.1beta2") && Updates.Order("v0.1beta2") < Updates.Order("v0.1") &&
                 Updates.Order("v0.1") < Updates.Order("v0.1.1beta") && Updates.Order("v0.1.2beta") < Updates.Order("v0.2beta") &&
                 Updates.Order("v0.1.1beta") < Updates.Order("v0.1.2beta") && Updates.Order("v0.1.2beta") < Updates.Order("v0.1.3beta") &&
-                Updates.Order("v0.1.3beta") < Updates.Order("v0.1.4beta") && Updates.Order("v0.1.4beta") < Updates.Order("v0.2beta"), "release version ordering");
+                Updates.Order("v0.1.3beta") < Updates.Order("v0.1.4beta") && Updates.Order("v0.1.4beta") < Updates.Order("v0.1.5beta") &&
+                Updates.Order("v0.1.5beta") < Updates.Order("v0.2beta"), "release version ordering");
             var exportHome = Directory.CreateDirectory(Path.Combine(home, "ExportClean")).FullName;
             var oldWav = Path.Combine(exportHome, "old.wav");
             var recentWav = Path.Combine(exportHome, "recent.wav");
@@ -572,6 +584,137 @@ class Checks
         {
             try
             {
+                if (Environment.GetCommandLineArgs().Contains("--themes"))
+                {
+                    var broken = new Library { ThemeId="missing", MotionId="bad", ThemeOverrides=new() { ["mint"]=new("!","#112233","#000000") } };
+                    broken.Normalize();
+                    Check(broken.ThemeId=="mint" && broken.MotionId==null && broken.ThemeOverrides.Count==0,"theme fallback");
+                    foreach(var m in DockMotions.All)
+                        Check(Enumerable.Range(0,101).All(n => m.Ease(n/100d) is >= 0 and <= 1 &&
+                            DockMotions.Content(m,n/100d,true).Opacity is >= 0 and <= 1), "motion bounds "+m.Id);
+                    Check(DockMotions.Resolve(Themes.All[0],"spring",true).Id=="none","reduce motion wins");
+                    var wave=Find<WaveView>("Preview");
+                    var sample=new Clip("UI", Enumerable.Range(0,48000).Select(i=>(float)(Math.Sin(i*.4)*Math.Exp(-i/12000d))).ToArray(),48000,1);
+                    wave.Set(sample);
+                    wave.SelectRegion(.2,.7);
+                    var player=(CYEKSoundFactory.Monitor)typeof(MainWindow).GetField("monitor", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(w)!;
+                    player.Start(sample,false,true,.2,.7);
+                    var pos=player.Position(false);
+                    foreach(var t in Themes.All)
+                    {
+                        Call("ChangeTheme",t.Id);w.UpdateLayout();
+                        Check(ReferenceEquals(w.Icon,AppIcons.BuiltIn(t.Id)) && Themes.Current==t &&
+                            ((SolidColorBrush)Find<Button>("PreviewPlay").Background).Color==Themes.Parse(t.Preview) &&
+                            ((SolidColorBrush)Find<Button>("RackPlay").Background).Color==Themes.Parse(t.Rack) &&
+                            DockMotions.Active.Id==t.Motion,"apply "+t.Id);
+                        Shot("Theme-"+t.Id);
+                    }
+                    Check(wave.Audio==sample && wave.A==.2 && wave.B==.7 && player.IsPlaying(false) && player.Position(false)==pos,"selection, audio and transport unchanged");
+                    Call("ChangeTheme","mint");
+                    foreach(bool commit in new[]{false,true})
+                    {
+                        Exception? failure=null;
+                        _=w.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(() =>
+                        {
+                            var dlg=app.Windows.OfType<Window>().First(x=>x.Title=="主题设置");
+                            try
+                            {
+                                dlg.UpdateLayout();
+                                Tagged<Button>(dlg,"theme-paper")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                                var a=Tagged<TextBox>(dlg,"color-PreviewInk")!;
+                                var saveTheme=Tagged<Button>(dlg,"theme-apply")!;
+                                a.Text="#not";
+                                Check(!saveTheme.IsEnabled,"reject invalid preview color");
+                                a.Text="#174755";
+                                Tagged<ComboBox>(dlg,"theme-motion")!.SelectedIndex=2;
+                                Tagged<Button>(dlg,"theme-demo")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                                Check(Themes.Current.Id=="paper" && Themes.Ink("PreviewInk").Color==Themes.Parse("#174755") &&
+                                    Library.Load<Library>("library.json").ThemeId=="mint","preview without saving");
+                                dlg.UpdateLayout();
+                                var snap=new RenderTargetBitmap((int)dlg.ActualWidth,(int)dlg.ActualHeight,96,96,PixelFormats.Pbgra32);
+                                snap.Render(dlg);
+                                var png=new PngBitmapEncoder();
+                                png.Frames.Add(BitmapFrame.Create(snap));
+                                using(var dst=File.Create("ThemeSettings.png")) png.Save(dst);
+                                if(commit) saveTheme.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            }
+                            catch(Exception ex){failure=ex;}
+                            finally{if(dlg.IsVisible)dlg.Close();}
+                        }));
+                        Call("ShowThemeSettings");
+                        if(failure!=null)throw failure;
+                        var prefs=Library.Load<Library>("library.json");
+                        Check(Find<Grid>("Shell").RenderTransform.Value.IsIdentity && Find<Grid>("Shell").Opacity==1,
+                            "dock preview restores window content");
+                        Check(prefs.ThemeId==(commit?"paper":"mint") && Themes.Current.Id==prefs.ThemeId &&
+                            (commit ? prefs.ThemeOverrides["paper"].Preview=="#174755" && prefs.MotionId=="spring" :
+                             prefs.ThemeOverrides.Count==0 && DockMotions.Active.Id=="apple"),"appearance commit="+commit);
+                    }
+                    return;
+                }
+                if (Environment.GetCommandLineArgs().Contains("--icons"))
+                {
+                    foreach (var style in AppIcons.Styles)
+                    {
+                        var frame = AppIcons.BuiltIn(style.Id);
+                        Check(frame.PixelWidth == 256 && frame.Decoder?.Frames.Count == 10 &&
+                            ReferenceEquals(AppIcons.Resolve(new(), style.Id), frame), "theme icon " + style.Id);
+                    }
+                    var userIco = Path.Combine(home, "trial.ico");
+                    using (var asset = typeof(AppIcons).Assembly.GetManifestResourceStream("Icons/09-SagePaper.ico")!)
+                    using (var dst = File.Create(userIco)) asset.CopyTo(dst);
+                    Check(AppIcons.Import(userIco).Length > 2000, "ICO import");
+                    var userJpg = Path.Combine(home, "test.jpg");
+                    var jpeg = new JpegBitmapEncoder();
+                    jpeg.Frames.Add(BitmapFrame.Create(new CroppedBitmap(AppIcons.BuiltIn("mint"), new Int32Rect(0,64,256,128))));
+                    using (var dst = File.Create(userJpg)) jpeg.Save(dst);
+                    var padded = AppIcons.Resolve(new() { Id = "custom", CustomPng = AppIcons.Import(userJpg) }, "paper");
+                    var alpha = new FormatConvertedBitmap(padded, PixelFormats.Bgra32, null, 0);
+                    var bytes = new byte[256*256*4];
+                    alpha.CopyPixels(bytes,1024,0);
+                    Check(bytes[3] == 0 && bytes[128*1024+128*4+3] > 0, "JPG import preserves aspect ratio with transparent margins");
+                    var userFile = Path.Combine(home, "icon-test.png");
+                    var iconEncoder = new PngBitmapEncoder();
+                    iconEncoder.Frames.Add(BitmapFrame.Create(AppIcons.BuiltIn("fruit")));
+                    using (var iconStream = File.Create(userFile)) iconEncoder.Save(iconStream);
+                    var imported = new AppIconChoice { Id = "custom", CustomPng = AppIcons.Import(userFile) };
+                    File.Delete(userFile);
+                    Library.Store("icon-test.json", imported);
+                    var customImage = AppIcons.Resolve(Library.Load<AppIconChoice>("icon-test.json"), "mint");
+                    Check(customImage.PixelWidth == 256 && !ReferenceEquals(customImage, AppIcons.BuiltIn("mint")), "custom icon copied and restored without source");
+                    Check(ReferenceEquals(AppIcons.Resolve(new() { Id = "custom", CustomPng = [1,2] }, "paper"), AppIcons.BuiltIn("paper")), "bad custom icon falls back");
+                    Check(ReferenceEquals(AppIcons.Resolve(new() { Id = "work" }, "paper"), AppIcons.BuiltIn("work")), "fixed icon ignores theme");
+                    Call("BuildDockBar", DockEdge.Right);
+                    Call("RefreshAppIcon", "fruit", new AppIconChoice());
+                    Check(ReferenceEquals(w.Icon, AppIcons.BuiltIn("fruit")) && ReferenceEquals(Find<Image>("BrandIcon").Source, w.Icon) &&
+                        ReferenceEquals(((Image)((Viewbox)Find<StackPanel>("DockBarContent").Children[0]).Child).Source,w.Icon), "title, window and dock theme preview");
+                    Call("RefreshAppIcon", "mint", new AppIconChoice());
+                    foreach (bool commitIcon in new[] {false,true})
+                    {
+                        bool live = false;
+                        _ = w.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() =>
+                        {
+                            var dlg = app.Windows.OfType<Window>().First(x => x.Title == "软件图标");
+                            try
+                            {
+                                dlg.UpdateLayout();
+                                var snap = new RenderTargetBitmap((int)dlg.ActualWidth, (int)dlg.ActualHeight,96,96, PixelFormats.Pbgra32);
+                                snap.Render(dlg);
+                                var png = new PngBitmapEncoder();
+                                png.Frames.Add(BitmapFrame.Create(snap));
+                                using (var dst = File.Create("IconPicker.png")) png.Save(dst);
+                                Tagged<Button>(dlg, "paper")?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                                live = ReferenceEquals(w.Icon,AppIcons.BuiltIn("paper"));
+                                if (commitIcon) Tagged<Button>(dlg,"save-icon")?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            }
+                            finally { if(dlg.IsVisible) dlg.Close(); }
+                        }));
+                        Call("ShowIconPicker");
+                        Check(live && ReferenceEquals(w.Icon,AppIcons.BuiltIn(commitIcon ? "paper" : "mint")) &&
+                            Library.Load<AppIconChoice>(AppIcons.FileName).Id == (commitIcon ? "paper" : "follow"), "icon picker save=" + commitIcon);
+                    }
+                    return;
+                }
                 var view = Find<WaveView>("Preview");
                 var files = Find<DataGrid>("Files");
                 var folders = Find<TreeView>("Folders");

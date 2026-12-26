@@ -108,11 +108,11 @@ public class EqGraph : FrameworkElement
             }
             g.LineTo(new(ActualWidth - MarginX, Y(-48)), false, false);
         }
-        dc.DrawGeometry(Paint.Color("#244ADBC9"), new Pen(Paint.Mint, 2), line);
+        dc.DrawGeometry(Themes.Ink("PreviewFill"), new Pen(Themes.Ink("PreviewInk"), 2), line);
         foreach (var cut in new[] { eq.Low, eq.High })
         {
             double x = X(cut.Hz), y = Y(Equalizer.Response(sections, rate, Hz(x)));
-            var color = cut == eq.Low ? Paint.Mint : Paint.Amber;
+            var color = cut == eq.Low ? Themes.Ink("PreviewInk") : Themes.Ink("RackInk");
             dc.DrawEllipse(cut.Enabled ? color : Paint.Bg, new Pen(color, 1.6), new(x, y), Mini ? 3 : 5.5, Mini ? 3 : 5.5);
         }
     }

@@ -39,7 +39,7 @@ public partial class MainWindow
                 Format = fmt,
                 Log = log,
                 Cursor = Cursors.SizeNS,
-                Tint = panel == FilterDials ? "#71D6DD" : panel == TimeDials ? "#FFB365" : "#B5A2FF",
+                Tint = panel == FilterDials ? "FilterInk" : panel == TimeDials ? "RackInk" : "EffectsInk",
                 ToolTip = label + "  ·  上下拖动或滚轮调节，Shift 微调，双击复位"
             };
             dial.Reset(); dial.Changed += () => { prepare?.Invoke(); FxChange(this, null!); }; dial.Committed += CommitRack;

@@ -28,7 +28,7 @@ public sealed class FolderRow
     public bool IsVirtual { get; init; }
     public string Detail { get; init; } = "";
     public string Tip { get; init; } = "";
-    public Brush IconBrush => IsVirtual ? Paint.Mint : Paint.Color("#E8B25A");
+    public Brush IconBrush => IsVirtual ? Paint.Mint : Themes.Ink("Warning");
     public string ChannelCount => "";
     public string TagsText => "";
     public string NoteMark => "";
@@ -548,7 +548,7 @@ public partial class MainWindow
         if (node.Tag is not string key) return;
         var box = new TextBox
         {
-            Text = old.Text, Foreground = Paint.White, CaretBrush = Brushes.White, Background = Paint.Color("#11141B"),
+            Text = old.Text, Foreground = Paint.White, CaretBrush = Paint.White, Background = Themes.Ink("Plot"),
             BorderBrush = Paint.Mint, BorderThickness = new Thickness(1), Padding = new Thickness(2, 0, 2, 0),
             MinWidth = 90, MaxWidth = 220, FontSize = FontSize, VerticalContentAlignment = VerticalAlignment.Center
         };
@@ -722,7 +722,7 @@ public partial class MainWindow
         if (ReferenceEquals(dropFolder, node)) return;
         if (dropFolder != null) dropFolder.ClearValue(Control.BackgroundProperty);
         dropFolder = node;
-        if (dropFolder != null) dropFolder.Background = Paint.Color("#663B7D70");
+        if (dropFolder != null) dropFolder.Background = Themes.Ink("DropFill");
     }
 
     // ---- Selection helpers ----
@@ -926,7 +926,7 @@ public partial class MainWindow
                 content.Children.Add(new TextBlock
                 {
                     Text = "\uE838", FontFamily = new FontFamily("Segoe MDL2 Assets"),
-                    Foreground = isVirtual ? Paint.Mint : Paint.Color("#E8B25A"),
+                    Foreground = isVirtual ? Paint.Mint : Themes.Ink("Warning"),
                     Margin = new Thickness(0, 0, 6, 0), FontSize = 12
                 });
                 content.Children.Add(new TextBlock

@@ -1,19 +1,19 @@
 ﻿<Window x:Class="CYEKSoundFactory.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:CYEKSoundFactory"
- Title="CYEKSoundFactory  ·  音效工厂  v0.1.4beta 测试版" Width="1450" Height="925" MinWidth="740" MinHeight="720"
- WindowStartupLocation="CenterScreen" Background="#101218" Foreground="#EAF0F6" FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="15"
+ Title="CYEKSoundFactory  ·  音效工厂  v0.1.5beta 测试版" Width="1450" Height="925" MinWidth="740" MinHeight="720"
+ WindowStartupLocation="CenterScreen" Background="{DynamicResource CanvasBg}" Foreground="{DynamicResource TextInk}" FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="15"
  UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" AllowDrop="True" Drop="ExternalDrop" PreviewKeyDown="Keys">
 <WindowChrome.WindowChrome><WindowChrome CaptionHeight="48" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
-<Grid x:Name="Root" ClipToBounds="True" Background="#101218">
+<Grid x:Name="Root" ClipToBounds="True" Background="{DynamicResource CanvasBg}">
 <Grid x:Name="ShellHost">
 <Grid x:Name="Shell">
 <Grid.RowDefinitions><RowDefinition Height="101"/><RowDefinition Height="7*" MinHeight="230"/><RowDefinition Height="6"/><RowDefinition Height="3*" MinHeight="250"/><RowDefinition Height="30"/></Grid.RowDefinitions>
 <Grid><Grid.RowDefinitions><RowDefinition Height="58"/><RowDefinition Height="43"/></Grid.RowDefinitions>
-<Border Background="#1B1E26" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+<Border Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
 <DockPanel Margin="16,0,7,0">
     <Button WindowChrome.IsHitTestVisibleInChrome="True" Background="Transparent" Padding="0" Height="44" Width="215" Margin="0,0,7,0" Click="CheckUpdates" ToolTip="点击检查 GitHub 更新" AutomationProperties.Name="CYEKSoundFactory 检查更新">
     <StackPanel Orientation="Horizontal" Width="210">
-        <Path Stroke="{StaticResource Mint}" StrokeThickness="3.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" VerticalAlignment="Center" Data="M1,11 L1,16 M7,6 L7,21 M13,1 L13,26 M19,9 L19,18 M25,4 L25,23 M31,11 L31,16"/>
-        <TextBlock Margin="12,0,0,0" FontSize="18" FontWeight="SemiBold"><Run Foreground="{StaticResource Mint}">CYEK</Run><Run>SoundFactory</Run></TextBlock>
+        <Image x:Name="BrandIcon" Width="30" Height="30" RenderOptions.BitmapScalingMode="HighQuality"/>
+        <TextBlock Margin="12,0,0,0" FontSize="18" FontWeight="SemiBold"><Run Foreground="{DynamicResource AccentInk}">CYEK</Run><Run>SoundFactory</Run></TextBlock>
     </StackPanel>
     </Button>
     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" WindowChrome.IsHitTestVisibleInChrome="True">
@@ -21,67 +21,68 @@
         <Button x:Name="Half" Content="半屏" Click="HalfWindow" PreviewMouseLeftButtonDown="HalfMouseDown" ToolTip="单击停靠左侧 · Shift 单击停靠右侧 · 更多预设见「布局」"/>
         <Button Style="{StaticResource Icon}" Content="&#xE838;" ToolTip="打开当前存放模式的目录（固定位置 / 项目目录 / REAPER 工程媒体目录）" Click="OpenRenders"/>
         <Button Style="{StaticResource Icon}" Content="&#xE897;" ToolTip="操作指南  F1" Click="Help"/>
-        <Border Background="#414752" Width="1" Height="18" Margin="10,0"/>
+        <Border Background="{DynamicResource Line}" Width="1" Height="18" Margin="10,0"/>
         <Button Style="{StaticResource Icon}" Width="34" Content="&#xE921;" Click="Minimize"/>
         <Button Style="{StaticResource Icon}" Width="34" Content="&#xE922;" Click="Maximize"/>
         <Button Style="{StaticResource Icon}" Width="34" Content="&#xE8BB;" Click="Exit"/>
     </StackPanel>
-    <Border x:Name="SearchBar" HorizontalAlignment="Left" Width="470" WindowChrome.IsHitTestVisibleInChrome="True" Height="38" CornerRadius="6" Background="#11141B" BorderBrush="#363D4A" BorderThickness="1">
+    <Border x:Name="SearchBar" HorizontalAlignment="Left" Width="470" WindowChrome.IsHitTestVisibleInChrome="True" Height="38" CornerRadius="6" Background="{DynamicResource Plot}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
         <DockPanel>
-            <TextBlock FontFamily="{StaticResource Icons}" Foreground="{StaticResource Dim}" Text="&#xE721;" Margin="11,0,9,0"/>
+            <TextBlock FontFamily="{StaticResource Icons}" Foreground="{DynamicResource Dim}" Text="&#xE721;" Margin="11,0,9,0"/>
             <Button DockPanel.Dock="Right" Style="{StaticResource Icon}" FontSize="12" Content="&#xE711;" ToolTip="清空搜索" Click="ClearSearch"/>
             <Grid>
-                <TextBlock x:Name="Hint" Text="搜索文件名、路径、标签或备注，空格分词        Ctrl + F" Foreground="#818D9E"/>
-                <TextBox x:Name="Search" Background="Transparent" Foreground="White" CaretBrush="White" VerticalContentAlignment="Center" BorderThickness="0" TextChanged="SearchChanged"/>
+                <TextBlock x:Name="Hint" Text="搜索文件名、路径、标签或备注，空格分词        Ctrl + F" Foreground="{DynamicResource Dim}"/>
+                <TextBox x:Name="Search" Background="Transparent" Foreground="{DynamicResource TextInk}" CaretBrush="{DynamicResource TextInk}" VerticalContentAlignment="Center" BorderThickness="0" TextChanged="SearchChanged"/>
             </Grid>
         </DockPanel>
     </Border>
 </DockPanel>
 </Border>
-<Border Grid.Row="1" Background="#161921" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" WindowChrome.IsHitTestVisibleInChrome="True">
+<Border Grid.Row="1" Background="{DynamicResource MenuBg}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" WindowChrome.IsHitTestVisibleInChrome="True">
     <DockPanel Margin="10,0">
         <StackPanel Orientation="Horizontal">
             <Button Content="常规" Background="Transparent" Click="MenuClick" Tag="General"/>
             <Button Content="布局" Background="Transparent" Click="MenuClick" Tag="Layout"/>
+            <Button Content="主题" Background="Transparent" Click="MenuClick" Tag="Theme"/>
             <Button Content="设置" Background="Transparent" Click="MenuClick" Tag="Settings"/>
             <Button Content="关于" Background="Transparent" Click="MenuClick" Tag="About"/>
             <Button Content="帮助" Background="Transparent" Click="MenuClick" Tag="Help"/>
-            <Border Width="1" Height="15" Background="#3C4653" Margin="6,0,13,0"/>
-            <TextBlock FontFamily="Consolas" FontSize="12" Foreground="#98A6B9" Text="v0.1.4beta"/>
+            <Border Width="1" Height="15" Background="{DynamicResource Line}" Margin="6,0,13,0"/>
+            <TextBlock FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Dim}" x:Name="VersionText" Text="v0.1.5beta"/>
         </StackPanel>
         <local:MeterView x:Name="Meters" HorizontalAlignment="Right" Width="340" ToolTip="监听前 · 400 ms 瞬时响度 / 采样峰值"/>
     </DockPanel>
 </Border>
 </Grid>
-<Grid x:Name="Browser" Grid.Row="1" Background="#181B22">
+<Grid x:Name="Browser" Grid.Row="1" Background="{DynamicResource ListBg}">
 <Grid.ColumnDefinitions><ColumnDefinition Width="272" MinWidth="155" MaxWidth="360"/><ColumnDefinition Width="4"/><ColumnDefinition/></Grid.ColumnDefinitions>
-<Grid x:Name="FolderTarget" Background="#1D2028" AllowDrop="True" PreviewDragEnter="FolderOver" PreviewDragOver="FolderOver" PreviewDragLeave="FolderLeave" PreviewDrop="ExternalDrop">
-<DockPanel x:Name="Side" Background="#1D2028">
-    <Border DockPanel.Dock="Top" Height="55" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+<Grid x:Name="FolderTarget" Background="{DynamicResource Panel}" AllowDrop="True" PreviewDragEnter="FolderOver" PreviewDragOver="FolderOver" PreviewDragLeave="FolderLeave" PreviewDrop="ExternalDrop">
+<DockPanel x:Name="Side" Background="{DynamicResource Panel}">
+    <Border DockPanel.Dock="Top" Height="55" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
         <DockPanel Margin="8,0,6,0">
             <Button DockPanel.Dock="Right" Style="{StaticResource Icon}" Width="26" Margin="1,0" Padding="0" Content="&#xE72C;" ToolTip="刷新索引  F5" AutomationProperties.Name="刷新索引" Click="Refresh"/>
-            <Button DockPanel.Dock="Right" Style="{StaticResource Icon}" Width="26" Margin="1,0" Padding="0" Content="&#xE710;" Foreground="{StaticResource Mint}" ToolTip="添加音效文件夹" AutomationProperties.Name="添加音效文件夹" Click="AddFolder"/>
+            <Button DockPanel.Dock="Right" Style="{StaticResource Icon}" Width="26" Margin="1,0" Padding="0" Content="&#xE710;" Foreground="{DynamicResource AccentInk}" ToolTip="添加音效文件夹" AutomationProperties.Name="添加音效文件夹" Click="AddFolder"/>
             <Button x:Name="All" HorizontalAlignment="Left" Margin="0" Padding="4,0" Background="Transparent" Click="ShowAll" ToolTip="返回全部音效">
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="全部音效" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="TotalFiles" Margin="7,0,0,0" Foreground="{StaticResource Mint}" FontFamily="Consolas" Text="0"/>
+                    <TextBlock x:Name="TotalFiles" Margin="7,0,0,0" Foreground="{DynamicResource AccentInk}" FontFamily="Consolas" Text="0"/>
                 </StackPanel>
             </Button>
         </DockPanel>
     </Border>
-    <Border DockPanel.Dock="Bottom" BorderBrush="#343945" BorderThickness="0,1,0,0" Padding="6,8,6,9">
+    <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="6,8,6,9">
         <StackPanel>
-            <TextBlock Text="星级索引" Foreground="{StaticResource Dim}" FontSize="12" Margin="5,0,0,6"/>
+            <TextBlock Text="星级索引" Foreground="{DynamicResource Dim}" FontSize="12" Margin="5,0,0,6"/>
             <UniformGrid x:Name="StarIndex" Columns="5" Height="47"/>
         </StackPanel>
     </Border>
-    <Border DockPanel.Dock="Bottom" BorderBrush="#343945" BorderThickness="0,1,0,0" Padding="6,6,6,6">
+    <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="6,6,6,6">
         <StackPanel>
             <Button x:Name="QuickAccessToggle" Click="QuickAccessToggleClick" Background="Transparent" Height="26" Padding="2,0" Margin="0" HorizontalContentAlignment="Stretch" ToolTip="打开或收纳快速访问">
                 <DockPanel>
-                    <TextBlock x:Name="QuickAccessChevron" Text="▾" Foreground="{StaticResource Dim}" Margin="3,0,5,0" FontSize="12"/>
-                    <TextBlock x:Name="QuickAccessCount" DockPanel.Dock="Right" Foreground="{StaticResource Dim}" FontSize="12" Margin="0,0,4,0"/>
-                    <TextBlock Text="快速访问" Foreground="{StaticResource Dim}" FontSize="12"/>
+                    <TextBlock x:Name="QuickAccessChevron" Text="▾" Foreground="{DynamicResource Dim}" Margin="3,0,5,0" FontSize="12"/>
+                    <TextBlock x:Name="QuickAccessCount" DockPanel.Dock="Right" Foreground="{DynamicResource Dim}" FontSize="12" Margin="0,0,4,0"/>
+                    <TextBlock Text="快速访问" Foreground="{DynamicResource Dim}" FontSize="12"/>
                 </DockPanel>
             </Button>
             <ScrollViewer x:Name="QuickAccessScroll" MaxHeight="126" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -90,26 +91,21 @@
         </StackPanel>
     </Border>
     <TreeView x:Name="Folders" Background="Transparent" BorderThickness="0" Margin="8,0,3,8" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectedItemChanged="FolderChanged" AllowDrop="True">
-        <TreeView.Resources>
-            <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#2B4949"/>
-            <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#2B4949"/>
-            <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="#70E6CB"/>
-        </TreeView.Resources>
     </TreeView>
 </DockPanel>
-<Border x:Name="FolderHint" Visibility="Collapsed" IsHitTestVisible="False" Background="#EA183432" BorderBrush="{StaticResource Mint}" BorderThickness="2" CornerRadius="7" Margin="5">
+<Border x:Name="FolderHint" Visibility="Collapsed" IsHitTestVisible="False" Background="{DynamicResource HintFill}" BorderBrush="{DynamicResource AccentInk}" BorderThickness="2" CornerRadius="7" Margin="5">
     <StackPanel VerticalAlignment="Center">
-        <TextBlock Text="&#xE838;" HorizontalAlignment="Center" FontFamily="{StaticResource Icons}" FontSize="27" Foreground="{StaticResource Mint}"/>
+        <TextBlock Text="&#xE838;" HorizontalAlignment="Center" FontFamily="{StaticResource Icons}" FontSize="27" Foreground="{DynamicResource AccentInk}"/>
         <TextBlock Text="松开以自动扫描" HorizontalAlignment="Center" Margin="0,12,0,5" FontSize="15" FontWeight="SemiBold"/>
-        <TextBlock Text="包含所有子文件夹" HorizontalAlignment="Center" FontSize="12" Foreground="{StaticResource Mint}"/>
+        <TextBlock Text="包含所有子文件夹" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource AccentInk}"/>
     </StackPanel>
 </Border>
 </Grid>
-<GridSplitter x:Name="SideSplit" Grid.Column="1" Width="4" Background="#11141A" HorizontalAlignment="Stretch"/>
+<GridSplitter x:Name="SideSplit" Grid.Column="1" Width="4" Background="{DynamicResource Plot}" HorizontalAlignment="Stretch"/>
 <DockPanel Grid.Column="2">
     <DockPanel DockPanel.Dock="Top" Margin="14,0,12,0" Height="55" LastChildFill="False">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-            <Button x:Name="RatingFilter" Click="FilterStars" Content="☆  全部星级  ▾" Foreground="{StaticResource Amber}" Width="123"/>
+            <Button x:Name="RatingFilter" Click="FilterStars" Content="☆  全部星级  ▾" Foreground="{DynamicResource Warning}" Width="123"/>
             <ToggleButton x:Name="FavOnly" Content="♥  收藏" Click="FavFilterChanged" Margin="6,0,0,0" ToolTip="只显示已收藏的音效"/>
             <Button x:Name="TagButton" Content="标签" Click="EditTags" Margin="6,0,0,0" ToolTip="编辑当前音效的标签与备注  T"/>
             <ToggleButton x:Name="Auto" Content="自动试听" Click="AutoChanged" Margin="6,0,10,0"/>
@@ -126,16 +122,16 @@
         <TextBlock x:Name="Location" FontSize="15" FontWeight="SemiBold" Margin="0,0,12,0" VerticalAlignment="Center"/>
     </DockPanel>
     <Grid>
-    <DataGrid x:Name="Files" Background="#181B22" RowBackground="#181B22" AlternatingRowBackground="#1B1E26" BorderThickness="0" GridLinesVisibility="None" HeadersVisibility="Column" SelectionMode="Single" SelectionUnit="FullRow" IsReadOnly="True" AutoGenerateColumns="False" CanUserResizeRows="False" CanUserReorderColumns="False" ColumnHeaderHeight="38" RowHeight="41" EnableRowVirtualization="True" ScrollViewer.HorizontalScrollBarVisibility="Hidden" SelectionChanged="Selected" PreviewMouseLeftButtonDown="ListDown" PreviewMouseMove="ListMove" MouseDoubleClick="ListPlay" PreviewMouseRightButtonDown="ListRightDown" ContextMenuOpening="ListMenuOpened">
+    <DataGrid x:Name="Files" Background="{DynamicResource ListBg}" RowBackground="{DynamicResource ListBg}" AlternatingRowBackground="{DynamicResource Panel}" BorderThickness="0" GridLinesVisibility="None" HeadersVisibility="Column" SelectionMode="Single" SelectionUnit="FullRow" IsReadOnly="True" AutoGenerateColumns="False" CanUserResizeRows="False" CanUserReorderColumns="False" ColumnHeaderHeight="38" RowHeight="41" EnableRowVirtualization="True" ScrollViewer.HorizontalScrollBarVisibility="Hidden" SelectionChanged="Selected" PreviewMouseLeftButtonDown="ListDown" PreviewMouseMove="ListMove" MouseDoubleClick="ListPlay" PreviewMouseRightButtonDown="ListRightDown" ContextMenuOpening="ListMenuOpened">
         <DataGrid.Resources>
             <DataTemplate x:Key="SoundEntryCell">
-                <DockPanel ToolTip="{Binding Path}"><local:Heart Width="20" Height="20" Margin="0,0,7,0" Toggled="ToggleFavorite"/><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE8D6;" Foreground="#7B8C9F" Margin="0,0,10,0"/><TextBlock Text="{Binding FileName}"/></DockPanel>
+                <DockPanel ToolTip="{Binding Path}"><local:Heart Width="20" Height="20" Margin="0,0,7,0" Toggled="ToggleFavorite"/><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE8D6;" Foreground="{DynamicResource Dim}" Margin="0,0,10,0"/><TextBlock Text="{Binding FileName}"/></DockPanel>
             </DataTemplate>
             <DataTemplate x:Key="FolderRowCell">
                 <DockPanel Background="Transparent" ToolTip="{Binding Tip}">
                     <TextBlock FontFamily="{StaticResource Icons}" Text="&#xE838;" Foreground="{Binding IconBrush}" Margin="2,0,10,0" VerticalAlignment="Center"/>
                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                    <TextBlock Text="{Binding Detail}" Foreground="#7B8C9F" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource Dim}" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center"/>
                 </DockPanel>
             </DataTemplate>
             <local:FolderRowTemplateSelector x:Key="SoundRowCell" EntryTemplate="{StaticResource SoundEntryCell}" FolderTemplate="{StaticResource FolderRowCell}"/>
@@ -154,7 +150,7 @@
             <DataGridTemplateColumn Header="波形" Width="155" MinWidth="92" CanUserSort="False"><DataGridTemplateColumn.CellTemplate><DataTemplate><local:Spark Height="30"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
             <DataGridTextColumn Header="通道" Binding="{Binding ChannelCount}" SortMemberPath="Channels" Width="64"/>
             <DataGridTemplateColumn Header="标签 / 备注" Width="168" MinWidth="104" CanUserSort="False"><DataGridTemplateColumn.CellTemplate><DataTemplate>
-                <DockPanel ToolTip="{Binding TagTip}"><TextBlock DockPanel.Dock="Right" Text="{Binding NoteMark}" Foreground="{StaticResource Amber}" Margin="5,0,0,0"/><TextBlock Text="{Binding TagsText}" Foreground="#8FD9CB"/></DockPanel>
+                <DockPanel ToolTip="{Binding TagTip}"><TextBlock DockPanel.Dock="Right" Text="{Binding NoteMark}" Foreground="{DynamicResource Warning}" Margin="5,0,0,0"/><TextBlock Text="{Binding TagsText}" Foreground="{DynamicResource SelectedInk}"/></DockPanel>
             </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
             <DataGridTextColumn Header="时长" Binding="{Binding Duration}" SortMemberPath="Seconds" Width="102"/>
             <DataGridTextColumn Header="格式" Binding="{Binding Format}" Width="74"/>
@@ -164,21 +160,21 @@
         </DataGrid.Columns>
     </DataGrid>
     <StackPanel x:Name="NoFiles" HorizontalAlignment="Center" VerticalAlignment="Center">
-        <TextBlock x:Name="EmptyText" FontSize="16" Foreground="{StaticResource Dim}" Margin="0,0,0,14" Text="拖入音效文件夹，开始建立素材库"/>
+        <TextBlock x:Name="EmptyText" FontSize="16" Foreground="{DynamicResource Dim}" Margin="0,0,0,14" Text="拖入音效文件夹，开始建立素材库"/>
         <Button x:Name="EmptyAction" Click="EmptyClick" Content="添加文件夹" Height="34"/>
     </StackPanel>
     </Grid>
 </DockPanel>
 </Grid>
-<GridSplitter Grid.Row="2" Height="6" Background="#0E1015" HorizontalAlignment="Stretch"/>
+<GridSplitter Grid.Row="2" Height="6" Background="{DynamicResource CanvasBg}" HorizontalAlignment="Stretch"/>
 <Grid Grid.Row="3" x:Name="Decks">
 <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="0"/><RowDefinition Height="0"/></Grid.RowDefinitions>
 <Grid.ColumnDefinitions><ColumnDefinition Width="1*" MinWidth="395"/><ColumnDefinition Width="6"/><ColumnDefinition Width="2*" MinWidth="680"/></Grid.ColumnDefinitions>
-<DockPanel x:Name="LeftPane" Background="#1D212A">
+<DockPanel x:Name="LeftPane" Background="{DynamicResource Panel}">
     <DockPanel DockPanel.Dock="Top" Margin="13,0,9,0" Height="49">
-        <TextBlock Text="样本预览" FontWeight="SemiBold" FontSize="16" Foreground="{StaticResource Mint}"/>
+        <TextBlock Text="样本预览" FontWeight="SemiBold" FontSize="16" Foreground="{DynamicResource PreviewInk}"/>
         <Button x:Name="DragClip" DockPanel.Dock="Right" Height="32" Padding="8,0" Margin="4,0,2,0"
-                Background="#26403E" Foreground="{StaticResource Mint}" BorderBrush="#40796D"
+                Background="{DynamicResource PreviewTint}" Foreground="{DynamicResource PreviewInk}" BorderBrush="{DynamicResource PreviewEdge}"
                 PreviewMouseMove="HandleMove" PreviewMouseLeftButtonDown="HandleDown" Click="SaveClick"
                 AutomationProperties.Name="拖出预览 WAV" ToolTip="拖出选区或整段 WAV 到加工区或 DAW（先在设置中选择拖出目录）· 单击另存 · Enter 送入加工">
             <StackPanel Orientation="Horizontal">
@@ -188,41 +184,41 @@
             </StackPanel>
         </Button>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="5,0,3,0">
-            <TextBlock FontFamily="{StaticResource Icons}" Text="&#xE767;" Foreground="{StaticResource Dim}"/>
+            <TextBlock FontFamily="{StaticResource Icons}" Text="&#xE767;" Foreground="{DynamicResource Dim}"/>
             <Slider x:Name="Volume" Width="56" Margin="6,0" VerticalAlignment="Center" Minimum="-60" Maximum="0" Value="-12" ToolTip="样本预览监听音量，不写入文件" ValueChanged="VolumeChanged">
                 <Slider.Template><ControlTemplate TargetType="Slider">
                 <Track x:Name="PART_Track" Height="16">
-                    <Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge"><RepeatButton.Template><ControlTemplate><Border Background="{StaticResource Mint}" CornerRadius="2" Height="3"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
-                    <Track.Thumb><Thumb Width="10"><Thumb.Template><ControlTemplate><Ellipse Fill="#D7E5E6" Width="10" Height="10"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
-                    <Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge"><RepeatButton.Template><ControlTemplate><Border Background="#434C5A" CornerRadius="2" Height="3"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
+                    <Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge"><RepeatButton.Template><ControlTemplate><Border Background="{DynamicResource PreviewInk}" CornerRadius="2" Height="3"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
+                    <Track.Thumb><Thumb Width="10"><Thumb.Template><ControlTemplate><Ellipse Fill="{DynamicResource TextInk}" Width="10" Height="10"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+                    <Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge"><RepeatButton.Template><ControlTemplate><Border Background="{DynamicResource Track}" CornerRadius="2" Height="3"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
                 </Track></ControlTemplate></Slider.Template>
             </Slider>
-            <TextBlock x:Name="Db" FontFamily="Consolas" FontSize="13" Width="54" Foreground="{StaticResource Dim}"/>
+            <TextBlock x:Name="Db" FontFamily="Consolas" FontSize="13" Width="54" Foreground="{DynamicResource Dim}"/>
         </StackPanel>
-        <TextBlock x:Name="ClipName" Margin="12,0" Foreground="#C0CAD6" FontSize="13"/>
+        <TextBlock x:Name="ClipName" Margin="12,0" Foreground="{DynamicResource Dim}" FontSize="13"/>
     </DockPanel>
     <DockPanel DockPanel.Dock="Bottom" Height="48" Margin="9,0">
-        <Button x:Name="PreviewPlay" FontFamily="{StaticResource Icons}" Content="&#xE768;" Foreground="#112721" Background="{StaticResource Mint}" Click="PlayPreview" ToolTip="播放 / 暂停  K    ·    Space 播放 / 停止"/>
+        <Button x:Name="PreviewPlay" FontFamily="{StaticResource Icons}" Content="&#xE768;" Foreground="{DynamicResource OnPreview}" Background="{DynamicResource PreviewInk}" Click="PlayPreview" ToolTip="播放 / 暂停  K    ·    Space 播放 / 停止"/>
         <Button x:Name="PreviewStop" Style="{StaticResource Icon}" Content="&#xE71A;" Click="Stop" ToolTip="停止样本预览并回到播放起点"/>
         <ToggleButton x:Name="PreviewLoop" Content="循环" Click="LoopChanged" ToolTip="预览循环 · 有选区时只循环选区"/>
-        <TextBlock x:Name="Metadata" Margin="6,0,9,0" DockPanel.Dock="Right" FontSize="12" Foreground="{StaticResource Dim}"/>
-        <TextBlock x:Name="Range" Margin="5,0" FontSize="12" HorizontalAlignment="Center" Foreground="{StaticResource Mint}" FontFamily="Consolas"/>
+        <TextBlock x:Name="Metadata" Margin="6,0,9,0" DockPanel.Dock="Right" FontSize="12" Foreground="{DynamicResource Dim}"/>
+        <TextBlock x:Name="Range" Margin="5,0" FontSize="12" HorizontalAlignment="Center" Foreground="{DynamicResource PreviewInk}" FontFamily="Consolas"/>
     </DockPanel>
-    <UniformGrid x:Name="PreviewDials" DockPanel.Dock="Right" Width="158" Columns="2" Background="#232D33" Margin="0,0,11,0">
-        <local:Dial x:Name="PreviewPitch" Tint="#5CE1C0"/>
-        <local:Dial x:Name="PreviewSpeed" Tint="#5CE1C0" Log="True"/>
+    <UniformGrid x:Name="PreviewDials" DockPanel.Dock="Right" Width="158" Columns="2" Background="{DynamicResource PreviewTint}" Margin="0,0,11,0">
+        <local:Dial x:Name="PreviewPitch" Tint="PreviewInk"/>
+        <local:Dial x:Name="PreviewSpeed" Tint="PreviewInk" Log="True"/>
     </UniformGrid>
     <local:WaveView x:Name="Preview" Margin="11,0,6,0" ToolTip="单击定位播放起点 · 拖动框选 · 拖出选区 · Shift 重新框选 · 右键全选 · 滚轮缩放"/>
 </DockPanel>
-<GridSplitter x:Name="PaneSplit" Grid.Column="1" Width="6" Background="#0E1015" HorizontalAlignment="Stretch"/>
-<Grid x:Name="RightPane" Grid.Column="2" Background="#1D212A" AllowDrop="True" Drop="RackDrop" DragOver="RackOver">
+<GridSplitter x:Name="PaneSplit" Grid.Column="1" Width="6" Background="{DynamicResource CanvasBg}" HorizontalAlignment="Stretch"/>
+<Grid x:Name="RightPane" Grid.Column="2" Background="{DynamicResource Panel}" AllowDrop="True" Drop="RackDrop" DragOver="RackOver">
     <DockPanel>
         <DockPanel DockPanel.Dock="Top" Height="49" Margin="13,0,9,0">
-            <TextBlock Text="重采样加工" Foreground="{StaticResource Amber}" FontWeight="SemiBold" FontSize="16"/>
+            <TextBlock Text="重采样加工" Foreground="{DynamicResource RackInk}" FontWeight="SemiBold" FontSize="16"/>
             <StackPanel x:Name="RackTools" Visibility="Collapsed" Orientation="Horizontal" DockPanel.Dock="Right">
                 <Button x:Name="RackUndo" Style="{StaticResource Icon}" Content="&#xE7A7;" Click="UndoClick" ToolTip="撤销上一步加工操作  Ctrl+Z" AutomationProperties.Name="撤销" IsEnabled="False"/>
                 <Button x:Name="RackRedo" Style="{StaticResource Icon}" Content="&#xE7A6;" Click="RedoClick" ToolTip="重做  Ctrl+Y" AutomationProperties.Name="重做" IsEnabled="False"/>
-                <Button x:Name="RackPlay" FontFamily="{StaticResource Icons}" Content="&#xE768;" Background="{StaticResource Amber}" Foreground="#332314" Click="PlayRack" ToolTip="播放 / 暂停加工区  K    ·    Space 播放 / 停止"/>
+                <Button x:Name="RackPlay" FontFamily="{StaticResource Icons}" Content="&#xE768;" Background="{DynamicResource RackInk}" Foreground="{DynamicResource OnRack}" Click="PlayRack" ToolTip="播放 / 暂停加工区  K    ·    Space 播放 / 停止"/>
                 <Button x:Name="RackStop" Style="{StaticResource Icon}" Content="&#xE71A;" Click="Stop" ToolTip="停止加工区试听并回到播放起点"/>
                 <ToggleButton x:Name="RackLoop" Content="循环" Click="LoopChanged" ToolTip="加工循环 · 有选区时只循环选区"/>
                 <ToggleButton x:Name="Reverse" Content="反转" ToolTip="R  ·  反转整个加工样本的时间方向，保留左右声道" Click="ReverseChange">
@@ -230,8 +226,8 @@
                         <Style TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
                             <Style.Triggers>
                                 <Trigger Property="IsChecked" Value="True">
-                                    <Setter Property="Background" Value="{StaticResource Amber}"/>
-                                    <Setter Property="Foreground" Value="#332314"/>
+                                    <Setter Property="Background" Value="{DynamicResource RackInk}"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource OnRack}"/>
                                     <Setter Property="FontWeight" Value="Bold"/>
                                 </Trigger>
                             </Style.Triggers>
@@ -241,24 +237,24 @@
                 <ToggleButton x:Name="Norm" Content="归一化" Click="NormChange"/>
                 <Button x:Name="Trim" Content="裁剪" Click="Crop" ToolTip="保留加工波形框选部分"/>
                 <Button Content="重置" Click="ResetRack"/>
-                <Button x:Name="ClearButton" Foreground="{StaticResource Amber}" Content="Clear" Click="ClearRack" ToolTip="清空加工区，移除样本、选区和效果"/>
+                <Button x:Name="ClearButton" Foreground="{DynamicResource RackInk}" Content="Clear" Click="ClearRack" ToolTip="清空加工区，移除样本、选区和效果"/>
             </StackPanel>
-            <TextBlock x:Name="RackTitle" Margin="12,0" Foreground="#C0CAD6" FontSize="13"/>
+            <TextBlock x:Name="RackTitle" Margin="12,0" Foreground="{DynamicResource Dim}" FontSize="13"/>
         </DockPanel>
         <Grid Margin="11,0,11,10">
-            <Grid x:Name="DropZone" Background="#181B22" MouseLeftButtonUp="SendClick" Cursor="Hand">
-                <Rectangle RadiusX="8" RadiusY="8" Stroke="#515562" StrokeDashArray="5 4" StrokeThickness="1.2"/>
+            <Grid x:Name="DropZone" Background="{DynamicResource ListBg}" MouseLeftButtonUp="SendClick" Cursor="Hand">
+                <Rectangle RadiusX="8" RadiusY="8" Stroke="{DynamicResource Outline}" StrokeDashArray="5 4" StrokeThickness="1.2"/>
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Path Stroke="{StaticResource Amber}" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" Data="M0,17 L0,21 M7,11 L7,27 M14,3 L14,35 M21,14 L21,24 M28,7 L28,31 M35,14 L35,24 M47,19 L63,19 M55,11 L55,27"/>
+                    <Path Stroke="{DynamicResource RackInk}" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" Data="M0,17 L0,21 M7,11 L7,27 M14,3 L14,35 M21,14 L21,24 M28,7 L28,31 M35,14 L35,24 M47,19 L63,19 M55,11 L55,27"/>
                     <TextBlock Text="拖入音效或选区" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,14,0,5"/>
-                    <TextBlock Text="单击载入当前样本   ·   音高 / 时长 / 滤波 / 共振峰 / 压缩 / 失真" Foreground="{StaticResource Dim}" FontSize="13"/>
+                    <TextBlock Text="单击载入当前样本   ·   音高 / 时长 / 滤波 / 共振峰 / 压缩 / 失真" Foreground="{DynamicResource Dim}" FontSize="13"/>
                 </StackPanel>
             </Grid>
             <DockPanel x:Name="RackBody" Visibility="Collapsed">
-                <Button x:Name="DragRack" DockPanel.Dock="Right" Width="77" Height="Auto" Padding="0" Margin="9,0,0,0" Background="#483628" Foreground="{StaticResource Amber}" BorderBrush="#805A36" PreviewMouseMove="HandleMove" PreviewMouseLeftButtonDown="HandleDown" Click="SaveClick" ToolTip="按住拖入 DAW（先在设置中选择拖出目录），单击另存为 WAV">
+                <Button x:Name="DragRack" DockPanel.Dock="Right" Width="77" Height="Auto" Padding="0" Margin="9,0,0,0" Background="{DynamicResource RackTint}" Foreground="{DynamicResource RackInk}" BorderBrush="{DynamicResource RackEdge}" PreviewMouseMove="HandleMove" PreviewMouseLeftButtonDown="HandleDown" Click="SaveClick" ToolTip="按住拖入 DAW（先在设置中选择拖出目录），单击另存为 WAV">
                 <StackPanel><TextBlock Text="&#xEDE1;" FontFamily="{StaticResource Icons}" FontSize="22" HorizontalAlignment="Center"/><TextBlock Text="拖出" Margin="0,10,0,3" HorizontalAlignment="Center" FontWeight="SemiBold"/><TextBlock Text="WAV" FontFamily="Consolas" HorizontalAlignment="Center"/></StackPanel>
                 </Button>
-                <Grid x:Name="EqPanel" Visibility="Collapsed" DockPanel.Dock="Bottom" Height="164" Margin="0,6,0,0" Background="#222933">
+                <Grid x:Name="EqPanel" Visibility="Collapsed" DockPanel.Dock="Bottom" Height="164" Margin="0,6,0,0" Background="{DynamicResource HeaderBg}">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="129"/><ColumnDefinition/><ColumnDefinition Width="129"/></Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center" Margin="8,0">
                         <ToggleButton x:Name="LowOn" Content="低切  HP" Click="EqToggle" ToolTip="衰减低于截止点的频率"/>
@@ -276,32 +272,32 @@
                 </Grid>
                 <Grid DockPanel.Dock="Bottom" x:Name="KnobStrip" Height="104" Margin="0,4,0,0">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
-                    <UniformGrid x:Name="TimeDials" Columns="2" Background="#242831" Margin="0,0,4,0"/>
-                    <UniformGrid x:Name="FilterDials" Grid.Column="1" Columns="3" Background="#222933" Margin="0,0,4,0">
+                    <UniformGrid x:Name="TimeDials" Columns="2" Background="{DynamicResource HeaderBg}" Margin="0,0,4,0"/>
+                    <UniformGrid x:Name="FilterDials" Grid.Column="1" Columns="3" Background="{DynamicResource HeaderBg}" Margin="0,0,4,0">
                         <DockPanel Margin="6,7,3,8" MouseLeftButtonUp="ShowEq" Cursor="Hand" ToolTip="打开双切 EQ">
-                            <TextBlock DockPanel.Dock="Top" Text="EQ" FontWeight="SemiBold" Foreground="{StaticResource Mint}" HorizontalAlignment="Center" Margin="0,0,0,5"/>
+                            <TextBlock DockPanel.Dock="Top" Text="EQ" FontWeight="SemiBold" Foreground="{DynamicResource AccentInk}" HorizontalAlignment="Center" Margin="0,0,0,5"/>
                             <local:EqGraph x:Name="MiniCurve" Mini="True"/>
                         </DockPanel>
                     </UniformGrid>
-                    <UniformGrid x:Name="MixDials" Grid.Column="2" Columns="3" Background="#262832"/>
+                    <UniformGrid x:Name="MixDials" Grid.Column="2" Columns="3" Background="{DynamicResource HeaderBg}"/>
                 </Grid>
                 <DockPanel DockPanel.Dock="Bottom" Height="38">
-                    <Button x:Name="FilterMode" Content="双切 EQ" Foreground="{StaticResource Mint}" Height="30" Click="ShowEq"/>
+                    <Button x:Name="FilterMode" Content="双切 EQ" Foreground="{DynamicResource AccentInk}" Height="30" Click="ShowEq"/>
                     <Button x:Name="OutputHz" Content="原采样率  ▾" Height="30" Click="RateClick"/>
                     <ToggleButton x:Name="Bypass" Content="旁通" Height="30" Click="BypassChange"/>
                     <StackPanel Orientation="Horizontal" Margin="12,0,0,0" ToolTip="加工区监听音量，不写入文件">
-            <TextBlock FontFamily="{StaticResource Icons}" Text="&#xE767;" Foreground="{StaticResource Dim}"/>
+            <TextBlock FontFamily="{StaticResource Icons}" Text="&#xE767;" Foreground="{DynamicResource Dim}"/>
             <Slider x:Name="RackVolume" Width="70" Margin="6,0" VerticalAlignment="Center" Minimum="-60" Maximum="0" Value="-12" ToolTip="加工区监听音量，不写入文件" ValueChanged="VolumeChanged">
                 <Slider.Template><ControlTemplate TargetType="Slider">
                 <Track x:Name="PART_Track" Height="16">
-                    <Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge"><RepeatButton.Template><ControlTemplate><Border Background="{StaticResource Amber}" CornerRadius="2" Height="3"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
-                    <Track.Thumb><Thumb Width="10"><Thumb.Template><ControlTemplate><Ellipse Fill="#D7E5E6" Width="10" Height="10"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
-                    <Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge"><RepeatButton.Template><ControlTemplate><Border Background="#434C5A" CornerRadius="2" Height="3"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
+                    <Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge"><RepeatButton.Template><ControlTemplate><Border Background="{DynamicResource RackInk}" CornerRadius="2" Height="3"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
+                    <Track.Thumb><Thumb Width="10"><Thumb.Template><ControlTemplate><Ellipse Fill="{DynamicResource TextInk}" Width="10" Height="10"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+                    <Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge"><RepeatButton.Template><ControlTemplate><Border Background="{DynamicResource Track}" CornerRadius="2" Height="3"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
                 </Track></ControlTemplate></Slider.Template>
             </Slider>
-            <TextBlock x:Name="RackDbLabel" FontFamily="Consolas" FontSize="13" Width="54" Foreground="{StaticResource Dim}"/>
+            <TextBlock x:Name="RackDbLabel" FontFamily="Consolas" FontSize="13" Width="54" Foreground="{DynamicResource Dim}"/>
                     </StackPanel>
-                    <TextBlock x:Name="OutputInfo" HorizontalAlignment="Right" Foreground="{StaticResource Amber}" Margin="4,0" FontFamily="Consolas" FontSize="12"/>
+                    <TextBlock x:Name="OutputInfo" HorizontalAlignment="Right" Foreground="{DynamicResource RackInk}" Margin="4,0" FontFamily="Consolas" FontSize="12"/>
                 </DockPanel>
                 <local:WaveView x:Name="Output" Factory="True" Margin="0,0,0,4" ToolTip="单击定位播放起点 · 框选后裁剪或拖出 · 滚轮缩放 · 右键全选"/>
             </DockPanel>
@@ -310,27 +306,27 @@
 </Grid>
 </Grid>
 <DockPanel Grid.Row="4" Margin="13,0">
-    <TextBlock Text="●" Foreground="{StaticResource Mint}" FontSize="10" Margin="0,0,7,0"/>
-    <TextBlock x:Name="Shortcuts" DockPanel.Dock="Right" Foreground="#8691A4" FontSize="12" Text="R  反转     ·     P / N  自动分段     ·     Space  播放 / 停止     ·     K  暂停     ·     Esc  停止     ·     F1  帮助      |      v0.1.4beta"/>
+    <TextBlock Text="●" Foreground="{DynamicResource AccentInk}" FontSize="10" Margin="0,0,7,0"/>
+    <TextBlock x:Name="Shortcuts" DockPanel.Dock="Right" Foreground="{DynamicResource Dim}" FontSize="12" Text="R  反转     ·     P / N  自动分段     ·     Space  播放 / 停止     ·     K  暂停     ·     Esc  停止     ·     F1  帮助      |      v0.1.5beta"/>
     <StackPanel x:Name="ModeBar" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0"/>
-    <TextBlock x:Name="Status" Foreground="#AAB6C5" FontSize="12" Margin="0,0,15,0" TextTrimming="CharacterEllipsis"/>
+    <TextBlock x:Name="Status" Foreground="{DynamicResource Dim}" FontSize="12" Margin="0,0,15,0" TextTrimming="CharacterEllipsis"/>
 </DockPanel>
-<Grid x:Name="Busy" Grid.RowSpan="5" Visibility="Collapsed" Panel.ZIndex="100" Background="#80101319" WindowChrome.IsHitTestVisibleInChrome="True">
-    <Border HorizontalAlignment="Center" VerticalAlignment="Center" Width="440" Padding="26,22" Background="#222731" BorderBrush="#465262" BorderThickness="1" CornerRadius="12">
+<Grid x:Name="Busy" Grid.RowSpan="5" Visibility="Collapsed" Panel.ZIndex="100" Background="{DynamicResource Overlay}" WindowChrome.IsHitTestVisibleInChrome="True">
+    <Border HorizontalAlignment="Center" VerticalAlignment="Center" Width="440" Padding="26,22" Background="{DynamicResource HeaderBg}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12">
         <StackPanel>
             <DockPanel>
-                <TextBlock x:Name="BusyValue" DockPanel.Dock="Right" Foreground="{StaticResource Mint}" FontSize="18" FontFamily="Consolas"/>
+                <TextBlock x:Name="BusyValue" DockPanel.Dock="Right" Foreground="{DynamicResource AccentInk}" FontSize="18" FontFamily="Consolas"/>
                 <TextBlock x:Name="BusyTitle" FontWeight="SemiBold" FontSize="18"/>
             </DockPanel>
-            <ProgressBar x:Name="Progress" Height="7" Margin="0,19,0,12" BorderThickness="0" Background="#393E4B" Foreground="{StaticResource Mint}" Maximum="100"/>
-            <TextBlock x:Name="BusyDetails" Foreground="#BCC8D6" FontSize="13"/>
+            <ProgressBar x:Name="Progress" Height="7" Margin="0,19,0,12" BorderThickness="0" Background="{DynamicResource Track}" Foreground="{DynamicResource AccentInk}" Maximum="100"/>
+            <TextBlock x:Name="BusyDetails" Foreground="{DynamicResource Dim}" FontSize="13"/>
             <Button x:Name="CancelScan" HorizontalAlignment="Right" Margin="0,14,0,0" Click="CancelIndex" Content="取消扫描"/>
         </StackPanel>
     </Border>
 </Grid>
 </Grid>
 </Grid>
-<Border x:Name="DockBar" Visibility="Collapsed" Background="#141922" BorderBrush="{StaticResource Mint}" BorderThickness="0" Cursor="Hand" ToolTip="悬停展开窗口 · 点击展开" WindowChrome.IsHitTestVisibleInChrome="True" PreviewMouseLeftButtonDown="DockBarClick">
+<Border x:Name="DockBar" Visibility="Collapsed" Background="{DynamicResource MenuBg}" BorderBrush="{DynamicResource AccentInk}" BorderThickness="0" Cursor="Hand" ToolTip="悬停展开窗口 · 点击展开" WindowChrome.IsHitTestVisibleInChrome="True" PreviewMouseLeftButtonDown="DockBarClick">
     <StackPanel x:Name="DockBarContent" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
 </Border>
 </Grid>

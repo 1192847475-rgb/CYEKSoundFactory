@@ -14,6 +14,7 @@ public partial class MainWindow
     void LayoutWorkspace()
     {
         double width = ActualWidth / Scale;
+        VersionText.Visibility = width < 720 ? Visibility.Collapsed : Visibility.Visible;
         Meters.Width = Math.Clamp(width * .25, 240, 420);
         bool narrow = width < 1190;
         bool switchMode = narrow != stacked;

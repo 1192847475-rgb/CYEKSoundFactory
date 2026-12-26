@@ -52,7 +52,7 @@ public partial class MainWindow : Window
             var label = (TextBlock)((StackPanel)button.Content).Children[1];
             label.Text = counts[i] >= 1000 ? $"{counts[i] / 1000d:0.#}k" : counts[i].ToString();
             button.ToolTip = $"全部素材中恰好 {i} 星的音效 · {counts[i]:N0} 个";
-            button.Background = Paint.Color(exact == i ? "#523C28" : "#282D37");
+            button.Background = Themes.Ink(exact == i ? "StarTint" : "ButtonBg");
             button.BorderBrush = exact == i ? Paint.Amber : Brushes.Transparent;
         }
         RatingFilter.Content = exact > 0 ? $"★  仅 {exact} 星  ▾" : minimum == 0 ? "☆  全部星级  ▾" : $"★  {minimum} 星及以上  ▾";
@@ -63,7 +63,9 @@ public partial class MainWindow : Window
     Point? listOrigin;
     public MainWindow()
     {
+        Themes.Apply(Themes.Find(library.ThemeId), library.ThemeOverrides.GetValueOrDefault(library.ThemeId));
         InitializeComponent();
+        ApplyAppearance();
         UpdateModeUi();
         InitDockUi();
         SourceInitialized += (_, _) => InitDockHotkeys();
@@ -158,6 +160,7 @@ public partial class MainWindow : Window
         "R 切换加工区反转，再按一次恢复。Ctrl+Z 撤销，Ctrl+Y 重做。\n上下拖动数值和旋钮，Shift 慢调，双击复位。\n双切 EQ 面板两侧各有频率、Q 值与斜率；共振旋钮同时设置两侧 Q，面板内可分别微调。\n调整音高和速率会写入样本，监听音量只影响试听。\n裁剪会将当前选区的效果固化为新输入，原文件不变，可撤销。\n\n" +
         "「布局」提供全屏、半屏、三分之一屏、四分之一屏预设，自动匹配界面缩放；\n「始终置于 DAW 上层」默认开启，其他应用全屏时自动让出。\n标题栏「半屏」单击停靠左侧，按住 Shift 单击停靠右侧。\n" +
         "窗口收纳：点标题栏图钉或「布局 → 窗口收纳」贴到屏幕边缘，鼠标离开后自动收成带图标与「音效工厂」的细边条；鼠标悬停或点击边条再拉出（悬停不抢焦点，点击才激活）。\n" +
+        "「主题」可切换配色、预览收纳动效和设置软件图标。主题设置支持分别修改强调色、预览与加工波形色。\n" +
         "「布局 → 窗口收纳设置…」可启用左/右/上/下方向、调整离开延迟、悬停延迟、动画时长、拖动取消距离、边条宽度，并录制全局热键（默认关闭，支持键盘或鼠标组合，须带 Ctrl / Alt / Shift / Win）。\n" +
         "收纳时窗口临时置顶、播放不中断；拖动离开边缘超过阈值、最大化或切换全屏 / 半屏等布局预设会取消收纳。\n\n" +
         "存放模式（设置 → 存放模式）分三种并互不影响：REAPER 模式、固定存放模式、项目模式。\n" +
