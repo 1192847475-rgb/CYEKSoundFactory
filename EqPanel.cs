@@ -31,17 +31,13 @@ public partial class MainWindow
         }
         Setup(LowHz, true); Setup(HighHz, false);
         SetupQ(LowQ, true); SetupQ(HighQ, false);
-        Curve.Moved += SetFrequency;
-        Curve.Committed += CommitRack;
+        InitBands();
     }
     void SetCutQ(bool low, double value)
     {
         if (input == null) return;
-        value = Math.Clamp(value, .25, 12);
-        if (low) { LowOn.IsChecked = true; lowQ = value; LowQ.SetValueDirect(value); }
-        else { HighOn.IsChecked = true; highQ = value; HighQ.SetValueDirect(value); }
-        knobs[2].SetValueDirect(value);
-        EqChange(this, null!);
+        int i = low ? 0 : 1;
+        EditBand(i, CurrentEq().Points()[i] with { Enabled = true, Q = value });
     }
     // The Resonance knob is a macro over both cuts; the dual-cut panel can fine-tune each Q.
     void SyncCutQFromKnob()
@@ -53,21 +49,12 @@ public partial class MainWindow
     void SetFrequency(bool low, double value)
     {
         if (input == null) return;
-        double maximum = Equalizer.Limit(input.Rate);
-        if (low)
-        {
-            LowOn.IsChecked = true;
-            LowHz.SetValueDirect(Math.Clamp(value, 20, Math.Max(20, Math.Floor(HighHz.Value / 1.05))));
-        }
-        else
-        {
-            HighOn.IsChecked = true;
-            HighHz.SetValueDirect(Math.Clamp(value, Math.Min(maximum, Math.Ceiling(LowHz.Value * 1.05)), maximum));
-        }
-        EqChange(this, null!);
+        int i = low ? 0 : 1;
+        EditBand(i, CurrentEq().Points()[i] with { Enabled = true, Hz = value });
     }
     void ResetEq()
     {
+        ResetBands();
         LowOn.IsChecked = HighOn.IsChecked = false;
         LowHz.Max = HighHz.Max = Equalizer.Limit(input!.Rate);
         LowHz.Reset();
@@ -76,16 +63,18 @@ public partial class MainWindow
         lowQ = highQ = knobs[2].Default;
         LowQ.SetValueDirect(lowQ); HighQ.SetValueDirect(highQ);
     }
-    Equalizer CurrentEq() => new(new(LowOn.IsChecked == true, LowHz.Value, lowSlope, lowQ),
-        new(HighOn.IsChecked == true, HighHz.Value, highSlope, highQ));
+    Equalizer CurrentEq() => new(new(LowOn.IsChecked == true, LowHz.Value, lowSlope, lowQ, lowChannel),
+        new(HighOn.IsChecked == true, HighHz.Value, highSlope, highQ, highChannel))
+    { Bands = extraBands };
     void DrawEq()
     {
         var eq = CurrentEq();
-        LowSlope.Content = $"{lowSlope} dB/oct ▾";
-        HighSlope.Content = $"{highSlope} dB/oct ▾";
-        LowQ.Opacity = lowSlope > 6 ? 1 : .45;
-        HighQ.Opacity = highSlope > 6 ? 1 : .45;
-        Curve.Display(eq, input!.Rate); MiniCurve.Display(eq, input.Rate);
+        LowSlope.Content = $"{lowSlope} dB ▾";
+        HighSlope.Content = $"{highSlope} dB ▾";
+        DrawBands(eq);
+        Curve.Mono = input!.Channels == 1;
+        Curve.Display(eq, input.Rate, bandIndex);
+        MiniCurve.Display(eq, input.Rate, bandIndex);
         Curve.Opacity = MiniCurve.Opacity = Bypass.IsChecked == true ? .45 : 1;
     }
     void EqChange(object sender, RoutedEventArgs e)
@@ -94,22 +83,30 @@ public partial class MainWindow
     }
     void EqToggle(object sender, RoutedEventArgs e)
     {
+        bandIndex = sender == LowOn ? 0 : 1;
         EqChange(sender, e);
         CommitRack();
     }
     void ShowEq(object sender, RoutedEventArgs e)
     {
         bool show = EqPanel.Visibility != Visibility.Visible;
+        if (!show) SetEqStage(false);
+        if (show && input != null)
+        {
+            rackActive = true;
+            DrawEq();
+            Status.Text = "EQ  ·  右键空白处加点，拖动调频率和增益，滚轮调 Q，右键频点选声道。";
+        }
         KnobStrip.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
         EqPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        FilterMode.Content = show ? "‹  旋钮" : "双切 EQ";
+        FilterMode.Content = show ? "‹  旋钮" : "参数 EQ";
         SizeEditors();
     }
     void SizeEditors()
     {
         bool narrow = stacked == true;
         bool detailed = EqPanel.Visibility == Visibility.Visible;
-        int extra = detailed ? 65 : 0;
+        int extra = detailed ? 90 : 0;
         Decks.RowDefinitions[2].MinHeight = narrow ? 282 + extra : 0;
         Shell.RowDefinitions[3].MinHeight = (narrow ? 484 : 315) + extra;
         double minW = 740 * Scale;
@@ -131,20 +128,9 @@ public partial class MainWindow
     }
     void SlopeMenu(object sender, RoutedEventArgs e)
     {
-        bool low = sender == LowSlope;
-        var menu = new ContextMenu { PlacementTarget = (Button)sender };
-        foreach (int db in new[] { 6, 12, 24, 36, 48 })
-        {
-            var option = new MenuItem { Header = $"{db} dB/oct", IsChecked = db == (low ? lowSlope : highSlope) };
-            option.Click += (_, _) =>
-            {
-                if (low) { lowSlope = db; LowOn.IsChecked = true; }
-                else { highSlope = db; HighOn.IsChecked = true; }
-                EqChange(this, e);
-                CommitRack();
-            };
-            menu.Items.Add(option);
-        }
+        SelectBand(sender == LowSlope ? 0 : 1);
+        var menu = BandPopup((Button)sender, System.Windows.Controls.Primitives.PlacementMode.Bottom);
+        AddTypes(menu, FocusedBand());
         menu.IsOpen = true;
     }
 }

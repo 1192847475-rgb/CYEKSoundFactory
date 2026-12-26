@@ -31,6 +31,47 @@
         </Setter>
     </Style>
     <Style TargetType="Button" BasedOn="{StaticResource BaseButton}"/>
+    <Style x:Key="EqMenu" TargetType="ContextMenu">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ContextMenu">
+                    <Border Background="{DynamicResource MenuBg}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="7" Padding="4">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="460">
+                            <ItemsPresenter/>
+                        </ScrollViewer>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="EqOption" TargetType="MenuItem">
+        <Setter Property="Foreground" Value="{DynamicResource TextInk}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="MenuItem">
+                    <Border x:Name="Row" Padding="9,6" CornerRadius="4" Background="Transparent" MinWidth="142">
+                        <DockPanel>
+                            <TextBlock x:Name="Mark" Text="✓" Width="18" Opacity="0" Foreground="{DynamicResource AccentInk}"/>
+                            <TextBlock DockPanel.Dock="Right" x:Name="Arrow" Text="›" Visibility="Collapsed" Margin="12,0,2,0"/>
+                            <Popup x:Name="PART_Popup" Placement="Right" PlacementTarget="{Binding ElementName=Row}"
+                                IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}" AllowsTransparency="True">
+                                <Border Background="{DynamicResource MenuBg}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="6" Padding="4">
+                                    <ItemsPresenter/>
+                                </Border>
+                            </Popup>
+                            <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="HasItems" Value="True"><Setter TargetName="Arrow" Property="Visibility" Value="Visible"/></Trigger>
+                        <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+                        <Trigger Property="IsChecked" Value="True"><Setter TargetName="Mark" Property="Opacity" Value="1"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <Style TargetType="ToggleButton" BasedOn="{StaticResource BaseButton}">
         <Style.Triggers>
             <Trigger Property="IsChecked" Value="True">

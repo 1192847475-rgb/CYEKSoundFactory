@@ -180,6 +180,7 @@ public partial class MainWindow
             LoadRackCore(new Clip(state.Name, data, state.Rate, state.Channels), false);
             for (int i = 0; i < Math.Min(knobs.Count, state.Dials.Length); i++) knobs[i].SetValueDirect(state.Dials[i]);
             Reverse.IsChecked = state.Reverse; Norm.IsChecked = state.Normalize; Bypass.IsChecked = state.Bypass;
+            RestoreBands(state.Eq);
             LowOn.IsChecked = state.Eq.Low.Enabled; HighOn.IsChecked = state.Eq.High.Enabled;
             LowHz.SetValueDirect(state.Eq.Low.Hz); HighHz.SetValueDirect(state.Eq.High.Hz);
             lowSlope = state.Eq.Low.Slope; highSlope = state.Eq.High.Slope;

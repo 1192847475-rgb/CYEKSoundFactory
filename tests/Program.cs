@@ -47,6 +47,12 @@ class Checks
         AppContext.SetData("TestHome", home);
         try
         {
+            if (args.Contains("--eq"))
+            {
+                CheckEqualizer();
+                RunWindow(home);
+                return 0;
+            }
             if (args.SequenceEqual(["--icons"]) || args.Contains("--themes")) { RunWindow(home); return 0; }
             if (args.Length == 3 && args[0] == "--package")
             {
@@ -346,7 +352,8 @@ class Checks
                 Updates.Order("v0.1") < Updates.Order("v0.1.1beta") && Updates.Order("v0.1.2beta") < Updates.Order("v0.2beta") &&
                 Updates.Order("v0.1.1beta") < Updates.Order("v0.1.2beta") && Updates.Order("v0.1.2beta") < Updates.Order("v0.1.3beta") &&
                 Updates.Order("v0.1.3beta") < Updates.Order("v0.1.4beta") && Updates.Order("v0.1.4beta") < Updates.Order("v0.1.5beta") &&
-                Updates.Order("v0.1.5beta") < Updates.Order("v0.2beta"), "release version ordering");
+                Updates.Order("v0.1.5beta") < Updates.Order("v0.1.6beta") &&
+                Updates.Order("v0.1.6beta") < Updates.Order("v0.2beta"), "release version ordering");
             var exportHome = Directory.CreateDirectory(Path.Combine(home, "ExportClean")).FullName;
             var oldWav = Path.Combine(exportHome, "old.wav");
             var recentWav = Path.Combine(exportHome, "recent.wav");
@@ -563,6 +570,53 @@ class Checks
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
         finally { Console.WriteLine("Test directory " + home); }
     }
+    static void CheckEqualizer()
+    {
+        var tone = new Clip("Test", Enumerable.Range(0, 48000).Select(i => (float)(.05 * Math.Sin(Math.Tau * i / 48))).ToArray(), 48000, 1);
+        static double Power(IEnumerable<float> data) => data.Skip(24000).Average(v => v * (double)v);
+        foreach (var shape in Enum.GetValues<EqShape>())
+        {
+            var band = new EqBand(shape, 1000, 6, .71);
+            var eq = Equalizer.Flat with { Bands = [band] };
+            var y = Engine.Render(tone, new(Eq: eq));
+            double db = 10 * Math.Log10(Power(y.Data) / Power(tone.Data));
+            double graph = Equalizer.Response(eq.Design(48000), 48000, 1000);
+            bool match = shape == EqShape.Notch ? db < -90 && graph < -90 : Math.Abs(db - graph) < .01;
+            double expected = shape switch { EqShape.Bell => 6, EqShape.LowShelf or EqShape.HighShelf => 3,
+                EqShape.BandPass => 0, EqShape.Notch => db, _ => -3.01 };
+            Check(match && Math.Abs(db - expected) < .02, $"graph and audio {shape} {db:F2} dB");
+        }
+        foreach (var route in Enum.GetValues<EqChannel>())
+        {
+            foreach (bool inverted in new[] { false, true })
+            {
+                var stereo = new Clip("Pair", tone.Data.SelectMany(v => new[] { v, inverted ? -v : v }).ToArray(), 48000, 2);
+                var eq = Equalizer.Flat with { Bands = [new(EqShape.Bell, 1000, -12, 2, route)] };
+                var y = Engine.Render(stereo, new(Eq: eq));
+                double Db(int channel) => 10 * Math.Log10(Power(y.Data.Where((_, i) => i % 2 == channel)) / Power(tone.Data));
+                bool both = route == EqChannel.Stereo || route == (inverted ? EqChannel.Side : EqChannel.Mid);
+                Check(Math.Abs(Db(0) + (both || route == EqChannel.Left ? 12 : 0)) < .001 &&
+                    Math.Abs(Db(1) + (both || route == EqChannel.Right ? 12 : 0)) < .001, $"route {route} inverted={inverted}");
+            }
+        }
+        var pair = new Clip("LR", tone.Data.SelectMany(v => new[] { v, -v }).ToArray(), 48000, 2);
+        var cut = Equalizer.Flat with { Low = new(true, 3000, 24, .71, EqChannel.Mid) };
+        Check(Engine.Render(pair, new(Eq: cut)).Data.SequenceEqual(pair.Data), "Mid cut preserves Side");
+        var side = cut with { Low = cut.Low with { Channel = EqChannel.Side } };
+        Check(Power(Engine.Render(pair, new(Eq: side)).Data) < Power(pair.Data) * .001, "Side cut attenuates Side");
+        var muted = Equalizer.Flat with { Bands = [new(EqShape.Notch, 1000, Enabled:false)] };
+        Check(Engine.Render(tone, new(Eq: muted)).Data.SequenceEqual(tone.Data), "bypassed point transparent");
+        foreach (int rate in new[] { 22050, 44100, 48000, 96000, 192000 })
+        {
+            var extremes = Equalizer.Flat with { Bands = Enum.GetValues<EqShape>().Select((shape, i) =>
+                new EqBand(shape, i%2 == 0 ? 20 : 20000, 18, 12, Slope: 48)).ToArray() };
+            Check(Engine.Render(tone with {Rate = rate}, new(Eq:extremes)).Data.All(float.IsFinite), $"finite at {rate}");
+        }
+        var legacy = System.Text.Json.JsonSerializer.Deserialize<Equalizer>(
+            """{"Low":{"Enabled":true,"Hz":80,"Slope":12,"Q":1},"High":{"Enabled":false,"Hz":18000,"Slope":24,"Q":0.71}}""")!;
+        Check(legacy.Low.Channel == EqChannel.Stereo && legacy.Bands.Length == 0 && legacy.Active, "old EQ settings load");
+    }
+
     static void RunWindow(string home)
     {
         var app = new App();
@@ -584,6 +638,105 @@ class Checks
         {
             try
             {
+                if (Environment.GetCommandLineArgs().Contains("--eq"))
+                {
+                    Check(Find<TextBlock>("VersionText").Text == Updates.BuildLabel && w.Title.Contains(Updates.BuildLabel)
+                        && Updates.BuildLabel.Contains("EQ") && Updates.BuildLabel.StartsWith(Updates.Tag), "EQ build label and base version");
+                    var rand = new Random(240);
+                    var noise = new Clip("Foley · Stereo", Enumerable.Range(0, 96000)
+                        .Select(i => (float)((rand.NextDouble() - .5) * .18 + .1*Math.Sin(i/15.0))).ToArray(), 48000, 2);
+                    Call("LoadRack", noise);
+                    Click("FilterMode");
+                    var graph = Find<EqGraph>("Curve");
+                    var output = Find<WaveView>("Output");
+                    Equalizer Now() => (Equalizer)Call("CurrentEq")!;
+                    w.UpdateLayout();
+                    Check(graph.IsVisible && Find<Button>("BandRoute").IsEnabled, "graph and stereo routing available");
+                    object? GraphCall(string name, params object[] args) => typeof(EqGraph).GetMethod(name,
+                        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(graph, args);
+                    GraphCall("RightClickAt", new Point(graph.ActualWidth*.54, graph.ActualHeight*.66));
+                    await Task.Delay(260);
+                    var first = Now().Bands.Single();
+                    Check(first.Shape == EqShape.Bell && first.Gain < 0 && first.Hz > 500 && first.Hz < 2000 &&
+                        output.Audio != null && !output.Audio.Data.SequenceEqual(noise.Data), "new band renders with both original cuts off");
+                    graph.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 1, 120) { RoutedEvent = UIElement.MouseWheelEvent });
+                    Check(Now().Bands[0].Q > first.Q, "wheel changes selected point Q");
+                    Call("UndoRack");
+                    Check(Now().Bands.Single() == first, "undo wheel restores previous point");
+                    Call("RedoRack");
+                    Check(Now().Bands.Single().Q > first.Q, "redo wheel");
+                    Call("ApplyBand", Now().Bands[0] with { Channel = EqChannel.Side, Q = 2.5 });
+                    Call("SelectBand", 0);
+                    Call("ApplyBand", Now().Points()[0] with { Enabled = true, Hz = 105, Channel = EqChannel.Mid });
+                    Call("AddBand", 3800d, 5d);
+                    Call("AddBand", 12000d, -3d);
+                    Call("ApplyBand", Now().Bands[2] with { Shape = EqShape.HighShelf, Q = .71 });
+                    Call("SelectBand", 2);
+                    await Task.Delay(380);
+                    Shot("Inline");
+                    Click("EqExpand");
+                    await Task.Delay(400);
+                    Shot("Expanded");
+                    Check(graph.ActualHeight > 320 && Find<Grid>("EqStage").IsVisible, "expanded EQ editor");
+                    var eqBus = (CYEKSoundFactory.Monitor)typeof(MainWindow).GetField("monitor",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(w)!;
+                    Click("EqPlay");
+                    Check(eqBus.IsPlaying(true), "expanded playback");
+                    Click("EqStop");
+                    Check(!eqBus.IsPlaying(true), "expanded stop");
+                    var popup = (ContextMenu)typeof(MainWindow).GetMethod("BandPopup",
+                        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+                        .Invoke(null, [Find<Button>("BandRoute"), System.Windows.Controls.Primitives.PlacementMode.Top])!;
+                    Call("AddRoutes", popup, Now().Bands[0]);
+                    popup.IsOpen = true;
+                    await Task.Delay(120);
+                    popup.UpdateLayout();
+                    Check(popup.Items.Count == 5 && ((MenuItem)popup.Items[4]).IsChecked && popup.ActualHeight > 100,
+                        "five channel menu choices with active Side");
+                    ((MenuItem)popup.Items[3]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    popup.IsOpen = false;
+                    Check(Now().Bands[0].Channel == EqChannel.Mid, "channel menu routes only selected point");
+                    Call("UndoRack");
+                    await Task.Delay(260);
+                    var finalEq = Now();
+                    Check(output.Audio!.Data.SequenceEqual(Engine.Render(noise, new(Eq:finalEq)).Data), "processed waveform uses final routed EQ");
+                    Call("ChangeTheme","paper");
+                    w.Width = 800; await Task.Delay(200);
+                    Shot("PaperEQ");
+                    Check(graph.ActualWidth > 650 && Now().Bands.SequenceEqual(finalEq.Bands), "narrow light theme preserves bands");
+                    Click("BandDelete");
+                    Check(Now().Bands.Length == 2, "delete one point");
+                    Call("UndoRack");
+                    Check(Now().Bands.SequenceEqual(finalEq.Bands), "undo restores bands including routing");
+                    await Task.Delay(240);
+                    var rendered = (Clip)Call("Pick", true)!;
+                    var wav = Path.Combine(home, "routed-eq.wav");
+                    SoundFile.Write(wav, rendered);
+                    Check(SoundFile.Read(wav).Data.Zip(rendered.Data).All(pair => Math.Abs(pair.First - pair.Second) < 2e-7),
+                        "exported WAV matches routed audition PCM");
+                    await (Task)Call("SaveSession")!;
+                    Click("ClearButton");
+                    Check(!graph.Expanded && Now().Bands.Length == 0, "clear exits expanded view and resets EQ");
+                    Call("PrepareResume");
+                    await (Task)Call("RestoreSession")!;
+                    await Task.Delay(350);
+                    Check(Now().Bands.SequenceEqual(finalEq.Bands) && Now().Low.Channel == EqChannel.Mid &&
+                        output.Audio!.Data.SequenceEqual(Engine.Render(noise,new(Eq:finalEq)).Data), "session restores routing and PCM");
+                    Call("LoadRack", new Clip("Mono",noise.Data,48000,1));
+                    Check(!Find<Button>("BandRoute").IsEnabled && Now().Bands.Length == 0, "mono route guard");
+                    Call("SelectBand", 0);
+                    Call("ApplyBand", Now().Points()[0] with { Enabled = true, Slope = 6 });
+                    graph.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 1, 120) { RoutedEvent = UIElement.MouseWheelEvent });
+                    Check(Now().Low.Q == .71 && !Find<Dial>("BandQ").IsEnabled, "first-order cut ignores Q wheel");
+                    Call("ApplyBand", Now().Points()[0] with { Slope = 12 });
+                    graph.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 1, 120) { RoutedEvent = UIElement.MouseWheelEvent });
+                    Check(Now().Low.Q > .71 && Now().High.Q == .71, "wheel targets selected cut only");
+                    for (int i = 0; i < Equalizer.MaxBands; i++) Call("AddBand", 200d + i*100, -1d);
+                    Check(Now().Points().Length == Equalizer.MaxBands && !Find<Button>("BandAdd").IsEnabled, "24 band limit");
+                    Call("ResetRack", w, new RoutedEventArgs());
+                    Check(!Now().Active && Now().Bands.Length == 0, "rack reset clears all bands");
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--themes"))
                 {
                     var broken = new Library { ThemeId="missing", MotionId="bad", ThemeOverrides=new() { ["mint"]=new("!","#112233","#000000") } };

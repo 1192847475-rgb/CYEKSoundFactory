@@ -55,7 +55,7 @@ public partial class MainWindow
         Add(TimeDials, "时长", .25, 4, 1, .01, x => $"{x:0.00}×", true);
         InitEq();
         Add(FilterDials, "共振", .25, 12, .71, .01, x => $"Q {x:0.00}", true, SyncCutQFromKnob);
-        knobs[2].ToolTip = "共振 Q · 同时设置低切与高切 Q；双切 EQ 面板可分别微调";
+        knobs[2].ToolTip = "共振 Q · 同时设置固定低切与高切 Q，参数 EQ 面板可分别微调";
         Add(FilterDials, "共振峰", 0, 5, 0, .05, x => x == 0 ? "OFF" : $"{" AEIOU"[Math.Clamp((int)Math.Round(x), 1, 5)]} {x:0.0}");
         Add(MixDials, "压缩", 0, 1, 0, .01, x => $"{x:0%}");
         Add(MixDials, "失真", 0, 1, 0, .01, x => $"{x:0%}");
@@ -119,7 +119,7 @@ public partial class MainWindow
     void Stop(object sender, RoutedEventArgs e)
     {
         if (sender == PreviewStop || sender == this) monitor.Stop(false);
-        if (sender == RackStop || sender == this) monitor.Stop(true);
+        if (sender == RackStop || sender == EqStop || sender == this) monitor.Stop(true);
     }
     void PlayPreview(object sender, RoutedEventArgs e) => Toggle(false);
     void PlayRack(object sender, RoutedEventArgs e) => Toggle(true);
@@ -186,7 +186,8 @@ public partial class MainWindow
         dropId++; dropJob.Cancel(); dropJob = new(); rackJob.Cancel();
         monitor.Clear(true);
         input = result = null; Output.Set(null);
-        if (EqPanel.IsVisible) ShowEq(this, null!);
+        if (EqPanel.Visibility == Visibility.Visible) ShowEq(this, null!);
+        ResetBands();
         foreach (var d in knobs) d.Reset();
         Reverse.IsChecked = Norm.IsChecked = Bypass.IsChecked = RackLoop.IsChecked = false;
         monitor[true].Loop = false;
@@ -259,16 +260,18 @@ public partial class MainWindow
         int job = revision;
         if (rackJob.IsCancellationRequested) rackJob = new();
         var token = rackJob.Token;
+        var eq = CurrentEq();
         var settings = Bypass.IsChecked == true ? new Settings() : new Settings(
             knobs[0].Value, knobs[1].Value, knobs[6].Value, Reverse.IsChecked == true, Norm.IsChecked == true,
-            LowOn.IsChecked == true || HighOn.IsChecked == true ? CurrentEq() : null, knobs[3].Value, knobs[4].Value, knobs[5].Value, outputRate);
+            eq.Active ? eq : null, knobs[3].Value, knobs[4].Value, knobs[5].Value, outputRate);
         try
         {
             if (settings != new Settings()) await Task.Delay(14, token);
             var next = await Task.Run(() => Engine.Render(clip, settings, token), token);
-            if (token.IsCancellationRequested) return;
-            if (job == revision) result = next;
+            if (token.IsCancellationRequested || job != revision) return;
+            result = next;
             Output.Set(next, false);
+            RefreshSpectrum();
             ShowOutputRange();
             DragRack.IsEnabled = job == revision; Trim.IsEnabled = job == revision && Output.Selected;
             if (monitor.IsPlaying(true))

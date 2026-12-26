@@ -26,6 +26,9 @@ public partial class MainWindow
         Folders.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = Themes.Snapshot("SelectedInk");
         RefreshAppIcon(style.Id);
         if (gridChanged) { Preview.RefreshStyle(); Output.RefreshStyle(); }
+        Curve.InvalidateVisual();
+        MiniCurve.InvalidateVisual();
+        foreach (var dial in new[] { BandHz, BandGain, BandQ }) dial.InvalidateVisual();
         foreach (Panel panel in new Panel[] { PreviewDials, TimeDials, FilterDials, MixDials })
             foreach (var dial in panel.Children.OfType<Dial>()) dial.InvalidateVisual();
     }

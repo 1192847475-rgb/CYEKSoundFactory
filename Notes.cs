@@ -33,12 +33,12 @@ public partial class MainWindow
                 Margin = new Thickness(0, gap, 0, 0)
             });
         Line("CYEKSoundFactory    /    音效工厂", 16, Paint.Mint, 0);
-        Line(Updates.Tag + "  测试版", 26, Paint.White);
+        Line(Updates.BuildLabel, 26, Paint.White);
         Line("本次更新", 15, Paint.Mint, 20);
-        Line("九款主题可直接切换。在「主题 → 主题设置…」中试穿，调整强调色、两组波形色与收纳动效。取消或按 Esc 恢复。", 14, Paint.White);
-        Line("「主题 → 软件图标…」可跟随主题、固定内置图标或导入自己的图片。米纸青苔使用全新 CY 叠层图标。", 14, Paint.White);
+        Line("参数 EQ：最多 24 个频点（含固定低切与高切），支持钟形、低架、高架、陷波、带通与低切 / 高切。右键空白处加点，拖动调频率与增益，滚轮调 Q，右键频点切换类型、声道或旁通。", 14, Paint.White);
+        Line("声道路由：立体声可按 Stereo、Left、Right、Mid、Side 独立处理；点「放大」对照原始与加工频谱，Ctrl+Z / Ctrl+Y 撤销重做。", 14, Paint.White);
         Line("编辑与拖出", 15, Paint.Mint, 16);
-        Line("反转、音分移调、时间拉伸、双切 EQ（低切 / 高切各自可调频率、Q 与斜率）和动态处理。拖出选区即可生成 24 位 WAV。", 14, Paint.White);
+        Line("保留九款主题与图标、窗口收纳与全局热键等全部功能。拖出选区可生成 24 位 WAV。", 14, Paint.White);
         Line("窗口收纳：标题栏图钉或「布局 → 窗口收纳」可把窗口贴到屏幕边缘，鼠标离开后自动收成细边条，悬停或点击边条再拉出；「窗口收纳设置…」可启用方向、调整延迟与动画、边条宽度并录制全局热键（默认关闭）。", 14, Paint.White);
         Line("界面与更新", 15, Paint.Mint, 16);
         Line("在「布局」中调整界面缩放。点击左上角软件名称检查 GitHub 新版本。更新前请另存加工结果。", 14, Paint.White);

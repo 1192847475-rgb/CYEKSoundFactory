@@ -173,7 +173,7 @@ public static class Engine
 
         var filters = new List<BiQuadFilter[]>();
         void Add(Func<BiQuadFilter> make) => filters.Add(Enumerable.Range(0, ch).Select(_ => make()).ToArray());
-        var bands = Enumerable.Range(0, ch).Select(_ => s.Eq?.Design(rate) ?? Array.Empty<Section>()).ToArray();
+        s.Eq?.Process(data, ch, rate, cancel);
         // Interpolate three resonant bands through five vowel shapes.
         if (s.Vowel > 0)
         {
@@ -195,9 +195,7 @@ public static class Engine
             float peak = 0;
             for (int c = 0; c < ch; c++)
             {
-                double sample = data[i + c];
-                foreach (var section in bands[c]) sample = section.Process(sample);
-                float x = (float)sample;
+                float x = data[i + c];
                 foreach (var filter in filters) x = filter[c].Transform(x);
                 peak = Math.Max(peak, Math.Abs(x));
                 data[i + c] = x;
