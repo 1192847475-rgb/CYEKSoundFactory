@@ -78,7 +78,7 @@ public partial class MainWindow
     async Task RenderPreview(bool auto)
     {
         if (source == null) return;
-        previewJob.Cancel(); previewJob = new(); var token = previewJob.Token;
+        RenewJob(ref previewJob); var token = previewJob.Token;
         var clip = source;
         var s = new Settings(PreviewPitch.Value, 1 / PreviewSpeed.Value);
         audition = null;
@@ -94,7 +94,7 @@ public partial class MainWindow
             else if (monitor.IsPlaying(false)) Play(false, monitor.Position(false), keepAnchor: true);
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { Status.Text = ex.Message; }
+        catch (Exception ex) { if (!token.IsCancellationRequested) Status.Text = ex.Message; }
     }
     void ShowOutputRange()
     {
@@ -153,20 +153,43 @@ public partial class MainWindow
         var wave = rack ? Output : Preview;
         return (rack ? result : audition)?.Slice(wave.A, wave.B);
     }
-    void SendClick(object sender, RoutedEventArgs e)
+    async Task LoadSelection(bool rack)
     {
-        if (Pick(false) is { } clip) LoadRack(clip);
-        else Status.Text = "请先选择音效，等待预览就绪。";
+        if ((rack ? result : audition) is not { } audio)
+        {
+            Status.Text = "请先选择音效，等待处理就绪。";
+            return;
+        }
+        var wave = rack ? Output : Preview;
+        double a = wave.A, b = wave.B;
+        if (audio.Data.Length < 2_000_000 || (a == 0 && b == 1))
+        {
+            LoadRack(Pick(rack)!);
+            return;
+        }
+        int seq = ++dropId;
+        RenewJob(ref dropJob);
+        var token = dropJob.Token;
+        try
+        {
+            var cut = await Task.Run(() => audio.Slice(a, b), token);
+            if (seq == dropId && ReferenceEquals(audio, rack ? result : audition) && wave.A == a && wave.B == b)
+                LoadRack(cut);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { if (seq == dropId) Status.Text = ex.Message; }
     }
+    async void SendClick(object sender, RoutedEventArgs e) => await LoadSelection(false);
     void LoadRack(Clip clip)
     {
+        RememberRackRange();
         LoadRackCore(clip);
         CommitRack();
     }
     void LoadRackCore(Clip clip, bool render = true)
     {
         dropId++;
-        dropJob.Cancel(); dropJob = new();
+        RenewJob(ref dropJob);
         rackJob.Cancel();
         monitor.Clear(true); input = clip; result = null;
         DropZone.Visibility = Visibility.Collapsed;
@@ -178,12 +201,13 @@ public partial class MainWindow
     }
     void ClearRack(object sender, RoutedEventArgs e)
     {
+        RememberRackRange();
         ClearRackCore();
         CommitRack();
     }
     void ClearRackCore()
     {
-        dropId++; dropJob.Cancel(); dropJob = new(); rackJob.Cancel();
+        dropId++; RenewJob(ref dropJob); rackJob.Cancel();
         monitor.Clear(true);
         input = result = null; Output.Set(null);
         if (EqPanel.Visibility == Visibility.Visible) ShowEq(this, null!);
@@ -202,6 +226,7 @@ public partial class MainWindow
     }
     void ResetRack(object sender, RoutedEventArgs e)
     {
+        RememberRackRange();
         ResetRackCore();
         FxChange(this, e);
         CommitRack();
@@ -215,6 +240,7 @@ public partial class MainWindow
     }
     void ReverseChange(object sender, RoutedEventArgs e)
     {
+        RememberRackRange();
         Bypass.IsChecked = false;
         // Mirroring the range keeps a highlighted hit selected after reversal.
         if (Output.Selected) Output.SelectRegion(1 - Output.B, 1 - Output.A);
@@ -235,9 +261,9 @@ public partial class MainWindow
         }
         menu.IsOpen = true;
     }
-    void Crop(object sender, RoutedEventArgs e)
+    async void Crop(object sender, RoutedEventArgs e)
     {
-        if (Output.Selected && Pick(true) is { } cut) LoadRack(cut);
+        if (Output.Selected) await LoadSelection(true);
     }
     // Coalesce rapid mouse moves. Only one DSP worker runs, even on long samples.
     bool rendering;
@@ -250,7 +276,8 @@ public partial class MainWindow
         revision++;
         result = null; DragRack.IsEnabled = Trim.IsEnabled = false;
         OutputInfo.Text = "处理中…";
-        if (!rendering) RenderLatest();
+        if (rendering) rackJob.Cancel();
+        else RenderLatest();
     }
     async void RenderLatest()
     {
@@ -258,7 +285,7 @@ public partial class MainWindow
         rendering = true;
         var clip = input;
         int job = revision;
-        if (rackJob.IsCancellationRequested) rackJob = new();
+        if (rackJob.IsCancellationRequested) RenewJob(ref rackJob);
         var token = rackJob.Token;
         var eq = CurrentEq();
         var settings = Bypass.IsChecked == true ? new Settings() : new Settings(
@@ -267,7 +294,7 @@ public partial class MainWindow
         try
         {
             if (settings != new Settings()) await Task.Delay(14, token);
-            var next = await Task.Run(() => Engine.Render(clip, settings, token), token);
+            var next = await Task.Run(() => WavePeaks.Prepare(Engine.Render(clip, settings, token), token), token);
             if (token.IsCancellationRequested || job != revision) return;
             result = next;
             Output.Set(next, false);
@@ -296,45 +323,100 @@ public partial class MainWindow
         if (sender is UIElement element) element.ReleaseMouseCapture();
         Drag(sender == DragRack);
     }
-    void Drag(bool rack)
+    void EndExport()
     {
-        if (Pick(rack) is not { } clip) return;
-        if (!EnsureExportTarget()) return;
-        bool dropped = false, dockLocked = false;
+        exportJob = null;
+        if (!closeAfterExport) return;
+        closeAfterExport = false;
+        Dispatcher.InvokeAsync(() => { if (IsLoaded) Close(); });
+    }
+
+    async void Drag(bool rack)
+    {
+        if (preparingRestart || exportJob != null || managingExports || (rack ? result : audition) is not { } audio) return;
+        var wave = rack ? Output : Preview;
+        double a = wave.A, b = wave.B;
+        using var job = exportJob = new();
+        bool dropped = false, dockLocked = false, published = false;
+        void Released(object sender, MouseButtonEventArgs e) => job.Cancel();
         try
         {
-            var data = ExportForDrag(clip, rack);
-            dragged = clip;
-            internalDrop = false;
-            Status.Text = ((string[])data.GetData(DataFormats.FileDrop))[0];
+            if (Mouse.LeftButton != MouseButtonState.Pressed) return;
             LockDockDrag();
             dockLocked = true;
+            Status.Text = "正在准备 WAV…  保持按住鼠标，松开或按 Esc 取消";
+            PreviewMouseLeftButtonUp += Released;
+            if (!CaptureMouse()) throw new OperationCanceledException();
+            if (library.ExportMode != ExportModes.Reaper)
+            {
+                var mode = library.ExportMode;
+                string? directory = mode == ExportModes.Project ? library.ProjectDirectory : ExportStorage.CurrentFixed(library)?.Path;
+                bool available = await Task.Run(() => Directory.Exists(directory), job.Token);
+                job.Token.ThrowIfCancellationRequested();
+                string? current = mode == ExportModes.Project ? library.ProjectDirectory : ExportStorage.CurrentFixed(library)?.Path;
+                if (mode != library.ExportMode || directory != current || !IsMouseCaptured) throw new OperationCanceledException();
+                if (!available)
+                {
+                    ReleaseMouseCapture();
+                    if (mode == ExportModes.Project) EnsureProjectTarget(true); else EnsureFixedTarget(true);
+                    return;
+                }
+            }
+            var prepared = await PrepareDragAsync(audio, a, b, rack, job.Token);
+            published = true;
+            var data = PublishWave(prepared);
+            if (job.IsCancellationRequested || !IsMouseCaptured || Mouse.LeftButton != MouseButtonState.Pressed ||
+                !ReferenceEquals(audio, rack ? result : audition) || a != wave.A || b != wave.B)
+            {
+                Status.Text = "已取消拖出";
+                return;
+            }
+            PreviewMouseLeftButtonUp -= Released;
+            ReleaseMouseCapture();
+            dragged = prepared.Clip;
+            internalDrop = false;
+            Status.Text = prepared.Path;
             var effect = DragDrop.DoDragDrop(rack ? DragRack : DragClip, data, DragDropEffects.Copy);
             dropped = effect != DragDropEffects.None;
         }
+        catch (OperationCanceledException) { Status.Text = "已取消拖出"; }
         catch (Exception ex) { Status.Text = ex.Message; }
         finally
         {
+            PreviewMouseLeftButtonUp -= Released;
+            if (IsMouseCaptured) ReleaseMouseCapture();
             if (dockLocked) UnlockDockDrag();
             dragged = null;
-            // A cancelled drag or a drop back into the rack leaves no new file behind.
-            FinishDrag(dropped && !internalDrop);
+            try
+            {
+                if (published) await FinishDrag(dropped && !internalDrop);
+            }
+            catch (Exception ex) { Status.Text = "清理拖出文件失败  " + ex.Message; }
             internalDrop = false;
+            EndExport();
         }
     }
+
     async void SaveClick(object sender, RoutedEventArgs e)
     {
         bool rack = sender == DragRack;
-        if (Pick(rack) is not { } clip) return;
-        var dialog = new SaveFileDialog { FileName = SaveFilename(clip, rack), DefaultExt = ".wav", Filter = "PCM 24-bit WAV|*.wav", OverwritePrompt = false };
+        if (preparingRestart || exportJob != null || managingExports || (rack ? result : audition) is not { } audio) return;
+        var wave = rack ? Output : Preview;
+        double a = wave.A, b = wave.B;
+        var dialog = new SaveFileDialog { FileName = SaveFilename(audio, rack), DefaultExt = ".wav", Filter = "PCM 24-bit WAV|*.wav", OverwritePrompt = false };
         if (dialog.ShowDialog(this) != true) return;
+        string path = dialog.FileName;
+        using var job = exportJob = new();
         try
         {
-            await Task.Run(() => SoundFile.Write(dialog.FileName, clip));
-            Status.Text = "已保存  " + dialog.FileName;
+            Status.Text = "正在另存 WAV…  按 Esc 取消";
+            await Task.Run(() => ExportManager.WriteClip(path, audio.Slice(a, b), job.Token), job.Token);
+            Status.Text = "已保存  " + path;
         }
-        catch (IOException) when (File.Exists(dialog.FileName)) { Status.Text = "文件已存在或未能完成写入，请换一个新文件名。"; }
+        catch (OperationCanceledException) { Status.Text = "已取消另存"; }
+        catch (IOException) when (File.Exists(path)) { Status.Text = "文件已存在或未能完成写入，请换一个新文件名。"; }
         catch (Exception ex) { Status.Text = ex.Message; }
+        finally { EndExport(); }
     }
     void RackOver(object sender, DragEventArgs e)
     {
@@ -349,7 +431,7 @@ public partial class MainWindow
         e.Handled = true;
         if (dragged != null) { internalDrop = true; LoadRack(dragged); return; }
         int seq = ++dropId;
-        dropJob.Cancel(); dropJob = new(); var token = dropJob.Token;
+        RenewJob(ref dropJob); var token = dropJob.Token;
         try
         {
             var loaded = await ReadAudio(path, token, () => seq == dropId);

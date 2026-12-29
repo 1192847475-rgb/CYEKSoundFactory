@@ -134,7 +134,8 @@ public partial class MainWindow
         RefreshModeIndicator();
     }
 
-    internal void RefreshModeIndicator()
+    bool pollingReaper;
+    internal async void RefreshModeIndicator()
     {
         if (modePrimaryButton == null) return;
         if (library.ExportMode == ExportModes.Project)
@@ -145,7 +146,15 @@ public partial class MainWindow
         }
         else if (library.ExportMode == ExportModes.Reaper)
         {
-            var status = ReaperBridge.Detect(library);
+            if (pollingReaper) return;
+            pollingReaper = true;
+            var button = modePrimaryButton;
+            var config = new Library { ReaperResourceDir = library.ReaperResourceDir };
+            ReaperStatus status;
+            try { status = await Task.Run(() => ReaperBridge.Detect(config)); }
+            catch { return; }
+            finally { pollingReaper = false; }
+            if (button != modePrimaryButton || library.ExportMode != ExportModes.Reaper) return;
             modePrimaryButton.Content = status.Connected ? "● REAPER：" + status.Active!.DisplayName : "⟳ 检测 REAPER";
             modePrimaryButton.ToolTip = status.Message + "\n点击重新检测 REAPER 与当前工程";
         }
@@ -239,17 +248,9 @@ public partial class MainWindow
                 Status.Text = "已在文件资源管理器中打开 REAPER 工程媒体目录  " + dir;
                 return;
             }
-            string? target;
-            if (library.ExportMode == ExportModes.Project)
-            {
-                if (!EnsureProjectTarget()) return;
-                target = library.ProjectDirectory;
-            }
-            else
-            {
-                if (!EnsureFixedTarget()) return;
-                target = ExportStorage.CurrentFixed(library)?.Path;
-            }
+            if (!EnsureExportTarget()) return;
+            var target = library.ExportMode == ExportModes.Project
+                ? library.ProjectDirectory : ExportStorage.CurrentFixed(library)?.Path;
             if (string.IsNullOrWhiteSpace(target)) return;
             Directory.CreateDirectory(target);
             OpenInExplorer($"\"{target}\"");
@@ -261,6 +262,7 @@ public partial class MainWindow
     // ---------- 固定存放模式设置 ----------
     void ShowFixedModeSettings()
     {
+        if (exportJob != null) { Status.Text = "正在处理导出文件，请稍后再试"; return; }
         var panel = new DockPanel { Margin = new Thickness(24, 18, 24, 18) };
         var dialog = MakeDialog("固定存放模式设置", 820, 740, panel);
         dialog.MinHeight = 620;
@@ -344,12 +346,39 @@ public partial class MainWindow
         actions.Children.Add(close);
         actions.Children.Add(cleanCheckedBtn);
         actions.Children.Add(cleanAllBtn);
-        actions.Children.Add(new TextBlock { Text = "固定项受保护 · 占用中自动跳过", Foreground = Paint.Dim, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        actions.Children.Add(new TextBlock { Text = "仅清理已记录的拖出文件 · 固定项受保护", Foreground = Paint.Dim, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
 
-        void ConfirmClean(bool allLocations, int days, bool all)
+        bool working = false;
+        using var stop = new CancellationTokenSource();
+        dialog.Closing += (_, e) =>
+        {
+            if (!working) return;
+            e.Cancel = true;
+            stop.Cancel();
+        };
+        async void RunStorage(Func<Task> action)
+        {
+            if (working) return;
+            working = true;
+            panel.IsEnabled = false;
+            fileSummary.Text = "正在处理文件…";
+            try { await action(); }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { fileSummary.Text = "处理失败  " + ex.Message; }
+            finally
+            {
+                panel.IsEnabled = true;
+                working = false;
+                if (stop.IsCancellationRequested) dialog.Close();
+            }
+        }
+
+        void ConfirmClean(bool allLocations, int days, bool all) => RunStorage(async () =>
         {
             var directories = allLocations ? ExportManager.ManagedDirectories(library) : ExportManager.CheckedDirectories(library);
-            var entries = ExportManager.Sync(exportStore, directories);
+            var entries = await Task.Run(() => ExportManager.ManagedFiles(exportStore, directories, stop.Token));
+            stop.Token.ThrowIfCancellationRequested();
+            fileSummary.Text = $"共 {entries.Count} 个已记录的拖出文件";
             var cutoff = DateTime.UtcNow.AddDays(-Math.Max(0, days));
             var targets = entries.Where(e => !e.Pinned && (all || ExportManager.LastUsed(e) < cutoff)).ToList();
             if (targets.Count == 0)
@@ -364,9 +393,10 @@ public partial class MainWindow
                 "注意：如果某些 DAW 工程直接引用了这些 WAV（没有把媒体复制到工程目录），清理后这些工程会找不到音频。\n" +
                 "已固定的文件不会删除，正被其他程序占用的文件会自动跳过。\n\n确定继续？";
             if (MessageBox.Show(dialog, warning, "清理拖出文件", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
-            CleanExportsNow(days, all, allLocations);
-            Refresh();
-        }
+            var result = await Task.Run(() => ExportManager.DeleteSelected(exportStore, targets, stop.Token, entries.Count));
+            Status.Text = $"已清理 {result.Deleted} 个拖出文件，跳过 {result.Locked} 个占用文件";
+            await RefreshCore();
+        });
 
         void AttachCleanMenu(Button button, bool allLocations)
         {
@@ -384,17 +414,17 @@ public partial class MainWindow
         cleanCheckedBtn.Click += (_, _) => AttachCleanMenu(cleanCheckedBtn, false);
         cleanAllBtn.Click += (_, _) => AttachCleanMenu(cleanAllBtn, true);
 
-        void RemoveLocation(ExportLocation location)
+        void RemoveLocation(ExportLocation location) => RunStorage(async () =>
         {
             var choice = MessageBox.Show(dialog,
                 $"移除固定存放位置「{location.Name}」？\n\n{location.Path}\n\n" +
-                "是：移除列表并清理文件夹（删除该目录中的 WAV 拖出文件，固定项保留，占用中跳过）\n" +
+                "是：移除列表并清理文件夹（删除该目录中已记录的 WAV 拖出文件，固定项保留，占用中跳过）\n" +
                 "否：仅移除列表（磁盘文件保留）\n取消：不操作",
                 "移除存放位置", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
-            if (choice == MessageBoxResult.Cancel) return;
+            if (choice == MessageBoxResult.Cancel) { await RefreshCore(); return; }
             if (choice == MessageBoxResult.Yes)
             {
-                var result = ExportManager.Clean(exportStore, [location.Path], DateTime.UtcNow, all: true);
+                var result = await Task.Run(() => ExportManager.Clean(exportStore, [location.Path], DateTime.UtcNow, true, stop.Token, managedOnly: true));
                 Status.Text = $"已移除固定位置并清理 {result.Deleted} 个拖出文件（{ExportManager.FormatSize(result.FreedBytes)}）" +
                     (result.Locked > 0 ? $"，跳过 {result.Locked} 个占用文件" : "");
                 try
@@ -407,8 +437,8 @@ public partial class MainWindow
             ExportStorage.RemoveFixed(library, location);
             SaveLibrary();
             UpdateModeUi();
-            Refresh();
-        }
+            await RefreshCore();
+        });
 
         void AddLocation()
         {
@@ -432,8 +462,14 @@ public partial class MainWindow
         }
         addButton.Click += (_, _) => AddLocation();
 
-        void Refresh()
+        void Refresh() => RunStorage(RefreshCore);
+        async Task RefreshCore()
         {
+            var directories = ExportManager.CheckedDirectories(library);
+            var all = ExportManager.ManagedDirectories(library);
+            var indexed = await Task.Run(() => ExportManager.ManagedFiles(exportStore, all, stop.Token));
+            stop.Token.ThrowIfCancellationRequested();
+            var byDirectory = indexed.ToLookup(e => Path.GetDirectoryName(e.Path), StringComparer.OrdinalIgnoreCase);
             // managed locations
             locationList.Children.Clear();
             if (library.ExportLocations.Count == 0)
@@ -446,19 +482,9 @@ public partial class MainWindow
             {
                 var item = raw;
                 bool current = string.Equals(library.CurrentExportLocation, item.Id, StringComparison.Ordinal);
-                int count = 0;
-                long bytes = 0;
-                try
-                {
-                    if (Directory.Exists(item.Path))
-                    {
-                        foreach (var file in Directory.EnumerateFiles(item.Path, "*.wav"))
-                        {
-                            try { var fileInfo = new FileInfo(file); if (fileInfo.Exists) { count++; bytes += fileInfo.Length; } } catch { }
-                        }
-                    }
-                }
-                catch { }
+                var group = byDirectory[Path.TrimEndingDirectorySeparator(item.Path)];
+                int count = group.Count();
+                long bytes = group.Sum(e => e.Bytes);
 
                 var row = new Border { BorderBrush = Themes.Ink("ButtonBg"), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 7, 2, 7) };
                 var grid = new Grid();
@@ -535,8 +561,8 @@ public partial class MainWindow
             }
 
             // file list for checked locations
-            var directories = ExportManager.CheckedDirectories(library);
-            var entries = ExportManager.Sync(exportStore, directories);
+            var enabled = directories.Select(d => Path.TrimEndingDirectorySeparator(d)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var entries = indexed.Where(e => enabled.Contains(Path.GetDirectoryName(e.Path)!)).ToList();
             long total = entries.Sum(e => e.Bytes);
             fileSummary.Text = $"共 {entries.Count} 个 WAV · {ExportManager.FormatSize(total)}";
             fileList.Children.Clear();
@@ -545,8 +571,11 @@ public partial class MainWindow
                 fileList.Children.Add(new TextBlock { Text = "勾选的位置中还没有 WAV 文件。", Foreground = Paint.Dim, FontSize = 13, Margin = new Thickness(2, 12, 0, 0) });
                 return;
             }
+            int shown = 0;
             foreach (var raw in entries.Take(ExportManager.MaxListed))
             {
+                if (++shown % 16 == 0) await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+                stop.Token.ThrowIfCancellationRequested();
                 var entry = raw;
                 var row = new Border { BorderBrush = Themes.Ink("ButtonBg"), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 7, 2, 7) };
                 var grid = new Grid();
@@ -560,7 +589,13 @@ public partial class MainWindow
                     Foreground = Paint.Dim, FontSize = 11, Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis
                 });
                 var pin = new Button { Content = entry.Pinned ? "取消固定" : "固定", Height = 26, MinWidth = 70, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0), FontSize = 12 };
-                pin.Click += (_, _) => { entry.Pinned = !entry.Pinned; ExportManager.Save(exportStore); Refresh(); };
+                pin.Click += (_, _) => RunStorage(async () =>
+                {
+                    entry.Pinned = !entry.Pinned;
+                    try { await Task.Run(() => ExportManager.Save(exportStore)); }
+                    catch { entry.Pinned = !entry.Pinned; throw; }
+                    await RefreshCore();
+                });
                 Grid.SetColumn(pin, 1);
                 grid.Children.Add(stack);
                 grid.Children.Add(pin);
@@ -588,8 +623,10 @@ public partial class MainWindow
             Refresh();
         };
 
-        Refresh();
-        dialog.ShowDialog();
+        dialog.Loaded += (_, _) => Refresh();
+        managingExports = true;
+        try { dialog.ShowDialog(); }
+        finally { managingExports = false; }
     }
 
     // ---------- 项目模式设置 ----------

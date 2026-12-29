@@ -1,6 +1,18 @@
 [
   {
     "draft": false,
+    "tag_name": "v0.1.7beta",
+    "assets": [
+      {
+        "digest": "sha256:df4830e996b1b99f6213cd68ca3a5b87a4130bafe6f9318708cbe2e3885334b2",
+        "name": "CYEKSoundFactory-v0.1.7beta-win-x64.zip",
+        "size": 3001481,
+        "state": "uploaded"
+      }
+    ]
+  },
+  {
+    "draft": false,
     "tag_name": "v0.1.6beta",
     "assets": [
       {

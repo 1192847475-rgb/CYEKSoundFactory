@@ -32,6 +32,15 @@ public class EqGraph : FrameworkElement
         InvalidateVisual();
     }
 
+    // Brush with its own opacity, so translucent paints never need a PushOpacity layer.
+    static Brush Fade(Brush brush, double opacity)
+    {
+        var fade = brush.Clone();
+        fade.Opacity = opacity;
+        fade.Freeze();
+        return fade;
+    }
+
     double Max => Equalizer.Limit(rate);
     double Left => Mini ? 3 : Expanded ? 46 : 26;
     double Top => Mini ? 5 : Expanded ? 35 : 10;
@@ -122,23 +131,26 @@ public class EqGraph : FrameworkElement
         dc.DrawRoundedRectangle(Paint.Bg, null, new Rect(RenderSize), 5, 5);
         int n = (int)Math.Ceiling(WidthX);
         var grid = new Pen(Paint.Line, 1);
+        var zeroGrid = new Pen(Themes.Ink("Outline"), 1);
         foreach (int db in Expanded ? new[] { -18, -15, -12, -9, -6, -3, 0, 3, 6, 9, 12, 15, 18 } : new[] { -12, 0, 12 })
         {
-            dc.DrawLine(db == 0 ? new Pen(Themes.Ink("Outline"), 1) : grid, new(Left, Y(db)), new(Left + WidthX, Y(db)));
+            dc.DrawLine(db == 0 ? zeroGrid : grid, new(Left, Y(db)), new(Left + WidthX, Y(db)));
             if (!Mini) Paint.Text(dc, this, db.ToString("+0;-0;0"), Left / 2, Y(db) - 7, Paint.Dim, Expanded ? 12 : 10, true);
         }
+        // Faded pens instead of per-line opacity layers: each PushOpacity forces
+        // WPF to allocate an offscreen surface for the whole graph.
+        var majorGrid = new Pen(Fade(Paint.Line, .9), 1);
+        var minorGrid = new Pen(Fade(Paint.Line, .35), 1);
         foreach (int f in new[] { 20, 30, 40, 50, 60, 70, 80, 90, 100, 150, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1500, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 15000, 20000 })
         {
             if (f > Max) continue;
             bool major = f is 20 or 50 or 100 or 200 or 500 or 1000 or 2000 or 5000 or 10000 or 20000;
             if (!major && !Expanded) continue;
-            dc.PushOpacity(major ? .9 : .35);
-            dc.DrawLine(grid, new(X(f), Top), new(X(f), Bottom));
-            dc.Pop();
+            dc.DrawLine(major ? majorGrid : minorGrid, new(X(f), Top), new(X(f), Bottom));
             if (!Mini && major && (WidthX > 420 || f is 20 or 100 or 500 or 2000 or 10000))
                 Paint.Text(dc, this, f < 1000 ? $"{f}" : $"{f / 1000}k", X(f), Bottom + 4, Paint.Dim, Expanded ? 13 : 11, true);
         }
-        void DrawPath(Func<double, double> height, double baseline, Brush ink, double opacity, double thickness)
+        void DrawPath(Func<double, double> height, double baseline, Brush ink, double fillOpacity, double strokeOpacity, double thickness)
         {
             var path = new StreamGeometry();
             using (var g = path.Open())
@@ -151,17 +163,13 @@ public class EqGraph : FrameworkElement
                 }
                 g.LineTo(new(Left + WidthX, baseline), false, false);
             }
-            dc.PushOpacity(opacity);
-            dc.DrawGeometry(ink, null, path);
-            dc.Pop();
-            dc.DrawGeometry(null, new Pen(ink, thickness), path);
+            path.Freeze();
+            dc.DrawGeometry(fillOpacity > 0 ? Fade(ink, fillOpacity) : null, new Pen(Fade(ink, strokeOpacity), thickness), path);
         }
         void SpectrumTrace(Spectrum? s, Brush brush)
         {
             if (s == null) return;
-            dc.PushOpacity(.42);
-            DrawPath(x => Top - s.Value(Hz(x - .5), Hz(x + .5)) / 90 * (Bottom - Top), Bottom, brush, .28, 1);
-            dc.Pop();
+            DrawPath(x => Top - s.Value(Hz(x - .5), Hz(x + .5)) / 90 * (Bottom - Top), Bottom, brush, .28 * .42, .42, 1);
         }
         SpectrumTrace(before, Paint.Dim);
         SpectrumTrace(after, Themes.Ink("PreviewInk"));
@@ -183,9 +191,7 @@ public class EqGraph : FrameworkElement
         {
             var one = Equalizer.DesignBand(current, rate);
             var ink = Ink(current.Channel);
-            dc.PushOpacity(.65);
-            DrawPath(x => Y(Equalizer.Response(one, rate, Hz(x))), current.IsCut ? Bottom : Y(0), ink, .33, 1);
-            dc.Pop();
+            DrawPath(x => Y(Equalizer.Response(one, rate, Hz(x))), current.IsCut ? Bottom : Y(0), ink, .33 * .65, .65, 1);
         }
         double legend = Left;
         foreach (var route in routes.OrderBy(c => c == current.Channel))
@@ -194,9 +200,8 @@ public class EqGraph : FrameworkElement
             var filters = active.Where(b => b.Channel == EqChannel.Stereo || b.Channel == route)
                 .SelectMany(b => Equalizer.DesignBand(b, rate)).ToArray();
             var ink = Ink(route);
-            dc.PushOpacity(focus ? 1 : .74);
-            DrawPath(x => Y(Equalizer.Response(filters, rate, Hz(x))), Y(0), ink, focus ? .09 : .035, focus ? 2.3 : 1.5);
-            dc.Pop();
+            double layer = focus ? 1 : .74;
+            DrawPath(x => Y(Equalizer.Response(filters, rate, Hz(x))), Y(0), ink, (focus ? .09 : .035) * layer, layer, focus ? 2.3 : 1.5);
             if (Expanded)
             {
                 dc.DrawLine(new Pen(ink, 2.5), new(legend, 16), new(legend + 16, 16));
@@ -218,9 +223,7 @@ public class EqGraph : FrameworkElement
             double r = Expanded ? 8 : 5;
             if (i == selected || i == hover)
             {
-                dc.PushOpacity(.18);
-                dc.DrawEllipse(ink, null, point, r + 7, r + 7);
-                dc.Pop();
+                dc.DrawEllipse(Fade(ink, .18), null, point, r + 7, r + 7);
                 dc.DrawEllipse(Paint.Bg, new Pen(ink, 1.3), point, r + 3, r + 3);
             }
             dc.DrawEllipse(b.Enabled ? ink : Paint.Bg, new Pen(ink, 1.7), point, r, r);

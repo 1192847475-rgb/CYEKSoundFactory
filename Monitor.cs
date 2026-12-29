@@ -69,6 +69,8 @@ public sealed class Monitor(bool offline = false) : ISampleProvider, IDisposable
     // and resumes.
     public void Start(Clip clip, bool rack, bool loop, double a, double b, double? seek = null, bool keepAnchor = false)
     {
+        if (clip.Channels is not (1 or 2) || clip.Rate <= 0 || clip.Frames == 0)
+            throw new ArgumentException("音频数据无效", nameof(clip));
         if (!offline && device == null)
         {
             var player = new WaveOutEvent { DesiredLatency = OutputLatencyMs, NumberOfBuffers = OutputBuffers };
@@ -83,6 +85,10 @@ public sealed class Monitor(bool offline = false) : ISampleProvider, IDisposable
         lock (gate)
         {
             var d = this[rack];
+            // Anchors are frame offsets. A new rate or stretch changes the
+            // number of frames but should keep the same point on the waveform.
+            if (keepAnchor && d.Audio is { } previous && previous.Frames != clip.Frames)
+                d.Anchor = d.Anchor / previous.Frames * clip.Frames;
             d.Audio = clip;
             d.Loop = loop;
             d.Paused = false;
@@ -120,10 +126,11 @@ public sealed class Monitor(bool offline = false) : ISampleProvider, IDisposable
     }
     static void Place(Deck d, Clip clip, double a, double b, double? seek, bool keepAnchor)
     {
+        if (!(a >= 0 && a < b && b <= 1)) { a = 0; b = 1; }
         d.Begin = Math.Clamp(Math.Round(a * clip.Frames), 0, clip.Frames - 1);
         d.End = Math.Clamp(Math.Round(b * clip.Frames), d.Begin + 1, clip.Frames);
         double target = seek is double s ? s * clip.Frames : d.Begin;
-        d.Pos = target < d.Begin || target >= d.End ? d.Begin : target;
+        d.Pos = !double.IsFinite(target) || target < d.Begin || target >= d.End ? d.Begin : target;
         if (!keepAnchor || d.Anchor < d.Begin || d.Anchor >= d.End) d.Anchor = d.Pos;
     }
     public void SelectionChanged(bool rack, double a, double b)
@@ -145,7 +152,7 @@ public sealed class Monitor(bool offline = false) : ISampleProvider, IDisposable
                 return count;
             }
             int ch = clip.Channels;
-            for (int i = offset; i < offset + count; i += 2)
+            for (int i = offset; i + 1 < offset + count; i += 2)
             {
                 if (d.Pos >= d.End)
                 {

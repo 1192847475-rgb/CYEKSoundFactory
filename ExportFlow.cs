@@ -7,14 +7,11 @@ namespace CYEKSoundFactory;
 
 public partial class MainWindow
 {
-    ExportStore exportStore = ExportManager.Load();
+    readonly ExportStore exportStore = ExportManager.Load();
     internal Func<string?, string?>? exportDirectoryPicker = null;
     internal Action<string>? exportNotice = null;
-    internal string? lastExportPath;
-    internal bool lastExportExisted;
-    internal string lastExportMode = ExportModes.Fixed;
-    internal string? lastExportProject;
-    double lastReaperBridgeTime;
+    PreparedWave? publishedWave;
+    bool managingExports;
     bool internalDrop;
 
     static string SaveFilename(Clip clip, bool rack) =>
@@ -54,48 +51,16 @@ public partial class MainWindow
         return true;
     }
 
-    bool EnsureFixedTarget()
+    bool EnsureFixedTarget(bool unavailable = false)
     {
         var current = ExportStorage.CurrentFixed(library);
-        if (current != null && Directory.Exists(current.Path)) return true;
+        if (!unavailable && current != null && Directory.Exists(current.Path)) return true;
         bool missing = current != null;
         NotifyStorage(missing ? "之前设置的固定存放位置已不存在，请重新选择保存拖出 WAV 的目录。" : "还没有设置固定存放位置。");
-        string? picked = PickStorageFolder(missing ? current!.Path : null, "选择固定存放位置");
+        string? picked = PickStorageFolder(null, "选择固定存放位置");
         if (!string.IsNullOrWhiteSpace(picked) && AddFixedFromPicker(picked, out _)) return true;
         Status.Text = "未设置固定存放位置，无法拖出 WAV。可在「设置 → 固定存放模式设置…」中添加。";
         return false;
-    }
-
-    DataObject ExportFixed(Clip clip, bool rack)
-    {
-        var location = ExportStorage.CurrentFixed(library);
-        if (location == null || !Directory.Exists(location.Path))
-            throw new InvalidOperationException("请先在「设置 → 固定存放模式设置…」中添加并选择固定存放位置。");
-        string directory = Path.GetFullPath(location.Path);
-        Directory.CreateDirectory(directory);
-        string hash = ExportManager.Hash(clip);
-        long expected = ExportManager.ExpectedBytes(clip);
-        var reusable = ExportManager.FindReusable(exportStore, directory, hash, expected);
-        string path;
-        bool existed;
-        if (reusable != null)
-        {
-            path = reusable.Path;
-            existed = true;
-        }
-        else
-        {
-            string candidate = Path.Combine(directory, ExportManager.FileName(clip, rack, hash));
-            existed = File.Exists(candidate) && new FileInfo(candidate).Length == expected;
-            if (!existed) ExportManager.WriteClip(candidate, clip);
-            path = candidate;
-        }
-        ExportManager.Record(exportStore, path, clip, rack, hash, DateTime.UtcNow);
-        lastExportMode = ExportModes.Fixed;
-        lastExportProject = null;
-        lastExportPath = path;
-        lastExportExisted = existed;
-        return new DataObject(DataFormats.FileDrop, new[] { path });
     }
 
     // ---------- 项目模式 ----------
@@ -115,36 +80,16 @@ public partial class MainWindow
         return true;
     }
 
-    bool EnsureProjectTarget()
+    bool EnsureProjectTarget(bool unavailable = false)
     {
-        if (!string.IsNullOrWhiteSpace(library.ProjectDirectory) && Directory.Exists(library.ProjectDirectory)) return true;
+        if (!unavailable && !string.IsNullOrWhiteSpace(library.ProjectDirectory) && Directory.Exists(library.ProjectDirectory)) return true;
         bool missing = !string.IsNullOrWhiteSpace(library.ProjectDirectory);
         NotifyStorage(missing ? "之前设置的项目目录已不存在，请重新选择。" : "还没有设置项目目录。");
-        string? initial = missing ? library.ProjectDirectory : library.ProjectHistory.FirstOrDefault(Directory.Exists);
+        string? initial = unavailable || missing ? null : library.ProjectHistory.FirstOrDefault(Directory.Exists);
         string? picked = PickStorageFolder(initial, "选择项目存放目录");
         if (!string.IsNullOrWhiteSpace(picked) && SetProjectDirectory(picked)) return true;
         Status.Text = "未设置项目目录，无法拖出 WAV。可在底部状态栏或「设置 → 项目模式设置…」中选择。";
         return false;
-    }
-
-    DataObject ExportProject(Clip clip, bool rack)
-    {
-        if (string.IsNullOrWhiteSpace(library.ProjectDirectory))
-            throw new InvalidOperationException("请先设置项目目录（底部状态栏或「设置 → 项目模式设置…」）。");
-        string directory = Path.GetFullPath(library.ProjectDirectory);
-        if (ExportStorage.ProjectConflict(library, directory) is { } conflict)
-            throw new InvalidOperationException(conflict);
-        Directory.CreateDirectory(directory);
-        string hash = ExportManager.Hash(clip);
-        long expected = ExportManager.ExpectedBytes(clip);
-        string path = Path.Combine(directory, ExportManager.FileName(clip, rack, hash));
-        bool existed = File.Exists(path) && new FileInfo(path).Length == expected;
-        if (!existed) ExportManager.WriteClip(path, clip);
-        lastExportMode = ExportModes.Project;
-        lastExportProject = null;
-        lastExportPath = path;
-        lastExportExisted = existed;
-        return new DataObject(DataFormats.FileDrop, new[] { path });
     }
 
     // ---------- REAPER 模式 ----------
@@ -153,7 +98,7 @@ public partial class MainWindow
         if (!status.Running && !status.Fresh) return "未检测到正在运行的 REAPER，请先打开 REAPER 或切换存放模式。";
         if (!status.Installed && !status.Fresh) return "尚未安装 REAPER 桥接脚本，请在「设置 → REAPER 模式设置…」中安装并重启 REAPER。";
         if (!status.Fresh) return "REAPER 桥接脚本尚未生效，请重启 REAPER 后再试。";
-        if (status.Active == null) return "当前 REAPER 工程尚未保存，请先按 Ctrl+S 保存工程后再拖出。";
+        if (status.Active is not { Saved: true }) return "当前 REAPER 工程尚未保存，请先按 Ctrl+S 保存工程后再拖出。";
         if (!status.Connected) return "无法读取当前 REAPER 工程的媒体目录。";
         return "";
     }
@@ -168,25 +113,6 @@ public partial class MainWindow
         return false;
     }
 
-    DataObject ExportReaper(Clip clip, bool rack)
-    {
-        var status = ReaperBridge.Detect(library);
-        if (!status.Connected) throw new InvalidOperationException(ReaperRejectReason(status));
-        string directory = Path.GetFullPath(status.MediaDirectory!);
-        Directory.CreateDirectory(directory);
-        string hash = ExportManager.Hash(clip);
-        long expected = ExportManager.ExpectedBytes(clip);
-        string path = Path.Combine(directory, ExportManager.FileName(clip, rack, hash));
-        bool existed = File.Exists(path) && new FileInfo(path).Length == expected;
-        if (!existed) ExportManager.WriteClip(path, clip);
-        lastExportMode = ExportModes.Reaper;
-        lastExportProject = status.Active!.Path;
-        lastReaperBridgeTime = status.State?.Time ?? 0;
-        lastExportPath = path;
-        lastExportExisted = existed;
-        return new DataObject(DataFormats.FileDrop, new[] { path });
-    }
-
     internal bool EnsureExportTarget() => library.ExportMode switch
     {
         ExportModes.Project => EnsureProjectTarget(),
@@ -194,95 +120,206 @@ public partial class MainWindow
         _ => EnsureFixedTarget()
     };
 
-    public DataObject ExportForDrag(Clip clip, bool rack) => library.ExportMode switch
-    {
-        ExportModes.Project => ExportProject(clip, rack),
-        ExportModes.Reaper => ExportReaper(clip, rack),
-        _ => ExportFixed(clip, rack)
-    };
+    CancellationTokenSource? bridgeCheck;
+    CancellationTokenSource? exportJob;
+    bool closeAfterExport;
+    sealed record DragTarget(string Directory, string Mode, string? Project = null, double Heartbeat = 0);
+    sealed record PreparedWave(Clip Clip, string Path, bool Existed, DragTarget Target, int StartFrame, bool Rack, bool Referenced = false);
 
-    void VerifyReaperDrop(string path, bool existed, string expectedProject, double baseline)
+    DragTarget CaptureTarget(ReaperStatus? detected = null)
     {
-        ReaperBridgeState? state = null;
-        int budget = ReaperBridge.VerifyDelayMs <= 0 ? 0 : ReaperBridge.VerifyDelayMs + 900;
-        long deadline = Environment.TickCount64 + budget;
-        do
+        // Serialize cancellation with the final compare-and-delete of an older drop.
+        lock (ReaperBridge.DropGate) bridgeCheck?.Cancel();
+        if (library.ExportMode == ExportModes.Reaper)
         {
-            if (ReaperBridge.VerifyDelayMs > 0) Thread.Sleep(120);
-            state = ReaperBridge.Read();
-            if (state != null && state.Time > baseline && ReaperBridge.IsFresh(state, DateTimeOffset.UtcNow.ToUnixTimeSeconds())) break;
-        } while (Environment.TickCount64 < deadline);
-
-        if (state == null || !ReaperBridge.IsFresh(state, DateTimeOffset.UtcNow.ToUnixTimeSeconds()))
-        {
-            Status.Text = "已拖出 WAV：暂未读取到 REAPER 状态，文件已保留。";
-            return;
+            var status = detected ?? ReaperBridge.Detect(library);
+            if (!status.Connected) throw new InvalidOperationException(ReaperRejectReason(status));
+            return new(Path.GetFullPath(status.MediaDirectory!), ExportModes.Reaper, status.Active!.Path, status.State!.Time);
         }
-        ReaperBridgeProject? receiver = null;
-        if (!string.IsNullOrWhiteSpace(state.Active))
-            receiver = state.Projects.FirstOrDefault(p => string.Equals(p.Path, state.Active, StringComparison.OrdinalIgnoreCase));
-        if (receiver == null)
+        if (library.ExportMode == ExportModes.Project)
         {
-            Status.Text = "已拖出 WAV：REAPER 当前工程尚未保存，文件已保留。";
-            return;
+            if (string.IsNullOrWhiteSpace(library.ProjectDirectory)) throw new InvalidOperationException("请先设置项目目录。");
+            if (ExportStorage.ProjectConflict(library, library.ProjectDirectory) is { } conflict)
+                throw new InvalidOperationException(conflict);
+            return new(Path.GetFullPath(library.ProjectDirectory), ExportModes.Project);
         }
-        if (string.Equals(receiver.Path, expectedProject, StringComparison.OrdinalIgnoreCase))
-        {
-            Status.Text = "已拖入 REAPER：" + receiver.DisplayName;
-            return;
-        }
-        // Point 5: dropped into another project tab. If REAPER copied the file into
-        // the receiver's media folder, our preselected copy is unused and removable;
-        // otherwise keep it so the receiving project never loses its media.
-        var result = ReaperBridge.VerifyDrop(expectedProject, path, existed, receiver);
-        Status.Text = result.Message;
+        var location = ExportStorage.CurrentFixed(library);
+        if (location == null)
+            throw new InvalidOperationException("请先在「设置 → 固定存放模式设置…」中添加并选择固定存放位置。");
+        if (ExportStorage.FixedConflict(library, location.Path) is { } overlap) throw new InvalidOperationException(overlap);
+        return new(Path.GetFullPath(location.Path), ExportModes.Fixed);
     }
 
-    void FinishDrag(bool dropped)
+    PreparedWave PrepareWave(DragTarget target, Clip audio, double a, double b, bool rack, CancellationToken token)
     {
-        var path = lastExportPath;
-        bool existed = lastExportExisted;
-        string mode = lastExportMode;
-        string? expected = lastExportProject;
-        double baseline = lastReaperBridgeTime;
-        lastExportPath = null;
-        lastExportExisted = false;
-        lastExportProject = null;
-        lastExportMode = ExportModes.Fixed;
-        lastReaperBridgeTime = 0;
-        if (path == null) return;
+        token.ThrowIfCancellationRequested();
+        var clip = audio.Slice(a, b);
+        string hash = ExportManager.Hash(clip, token);
+        if (target.Mode == ExportModes.Reaper) Directory.CreateDirectory(target.Directory);
+        else if (!Directory.Exists(target.Directory)) throw new DirectoryNotFoundException("存放目录已不存在或无法访问。");
+        bool managed = target.Mode == ExportModes.Fixed;
+        var reusable = managed ? ExportManager.FindReusable(exportStore, target.Directory, hash, ExportManager.ExpectedBytes(clip)) : null;
+        var path = reusable?.Path ?? Path.Combine(target.Directory, ExportManager.FileName(clip, rack, hash));
+        bool existed = File.Exists(path);
+        if (existed && !SoundFile.SameWave(path, clip, token))
+            throw new IOException("同名文件内容不同，已保留原文件。请另存为新文件。");
+        token.ThrowIfCancellationRequested();
+        if (!existed) ExportManager.WriteClip(path, clip, token);
+        try
+        {
+            if (managed && (!existed || reusable?.Managed == true))
+                ExportManager.Record(exportStore, path, clip, rack, hash, DateTime.UtcNow);
+            // Slice uses nearest-even rounding in the rendered buffer, before cropping.
+            int start = Math.Clamp((int)Math.Round(a * audio.Frames), 0, audio.Frames - 1);
+            return new(clip, path, existed, target, start, rack);
+        }
+        catch
+        {
+            if (!existed && File.Exists(path) && SoundFile.SameWave(path, clip, default)) File.Delete(path);
+            throw;
+        }
+    }
+
+    DataObject PublishWave(PreparedWave wave)
+    {
+        Dispatcher.VerifyAccess();
+        publishedWave = wave;
+        return CyekWaveDrop.Create(wave.Path, wave.Clip, wave.StartFrame, wave.Rack);
+    }
+
+    public DataObject ExportForDrag(Clip clip, bool rack)
+    {
+        Dispatcher.VerifyAccess();
+        if (exportJob != null || managingExports) throw new InvalidOperationException("正在准备导出。");
+        return PublishWave(PrepareWave(CaptureTarget(), clip, 0, 1, rack, default));
+    }
+
+    async Task<PreparedWave> PrepareDragAsync(Clip audio, double a, double b, bool rack, CancellationToken token)
+    {
+        ReaperStatus? status = null;
+        if (library.ExportMode == ExportModes.Reaper)
+        {
+            var config = new Library { ReaperResourceDir = library.ReaperResourceDir };
+            status = await Task.Run(() => ReaperBridge.Detect(config), token);
+            token.ThrowIfCancellationRequested();
+            if (library.ExportMode != ExportModes.Reaper) throw new OperationCanceledException();
+            if (!status.Connected)
+            {
+                var message = ReaperRejectReason(status);
+                NotifyStorage(message);
+                throw new InvalidOperationException(message);
+            }
+        }
+        var target = CaptureTarget(status);
+        var wave = await Task.Run(() => PrepareWave(target, audio, a, b, rack, token), token);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if (target.Mode == ExportModes.Reaper)
+            {
+                var latest = await Task.Run(ReaperBridge.Read, token);
+                if (!ReaperBridge.SameTarget(latest, target.Project!, target.Directory, target.Heartbeat))
+                    throw new InvalidOperationException("REAPER 工程已切换或心跳已失效，请重新拖出。");
+                wave = wave with
+                {
+                    Target = target with { Heartbeat = latest!.Time },
+                    Referenced = latest.Projects.Any(p => p.References(Path.GetFileName(wave.Path)))
+                };
+            }
+            token.ThrowIfCancellationRequested();
+            var directory = target.Mode == ExportModes.Project ? library.ProjectDirectory : ExportStorage.CurrentFixed(library)?.Path;
+            if (target.Mode != library.ExportMode || target.Mode != ExportModes.Reaper &&
+                (directory == null || !string.Equals(Path.GetFullPath(directory), target.Directory, StringComparison.OrdinalIgnoreCase)))
+                throw new OperationCanceledException();
+            return wave;
+        }
+        catch
+        {
+            await Task.Run(() => UndoWave(wave));
+            throw;
+        }
+    }
+
+    async Task VerifyReaperDrop(string path, bool existed, string expectedProject, double baseline)
+    {
+        lock (ReaperBridge.DropGate) bridgeCheck?.Cancel();
+        using var check = bridgeCheck = new();
+        var token = check.Token;
+        var previous = Status.Text;
+        try
+        {
+            int budget = ReaperBridge.VerifyDelayMs <= 0 ? 0 : ReaperBridge.VerifyDelayMs + 900;
+            long deadline = Environment.TickCount64 + budget;
+            do
+            {
+                if (budget > 0) await Task.Delay(120, token);
+                var state = budget == 0 ? ReaperBridge.Read() : await Task.Run(ReaperBridge.Read, token);
+                if (state == null || state.Time <= baseline ||
+                    !ReaperBridge.IsFresh(state, DateTimeOffset.UtcNow.ToUnixTimeSeconds())) continue;
+                var receiver = state.Projects.FirstOrDefault(p => string.Equals(p.Path, state.Active, StringComparison.OrdinalIgnoreCase));
+                bool ambiguous = state.Projects.Any(p => p != receiver && p.References(Path.GetFileName(path)));
+                string Verify() => receiver is not { Saved: true }
+                    ? "已拖出 WAV：REAPER 当前工程尚未保存，文件已保留。"
+                    : ReaperBridge.VerifyDrop(expectedProject, path, existed || ambiguous, receiver, token).Message;
+                var message = budget == 0 ? Verify() : await Task.Run(Verify, token);
+                if (!token.IsCancellationRequested && Status.Text == previous) Status.Text = message;
+                return;
+            } while (Environment.TickCount64 < deadline);
+            if (!token.IsCancellationRequested && Status.Text == previous)
+                Status.Text = "已拖出 WAV：暂未读取到新的 REAPER 状态，文件已保留。";
+        }
+        catch (OperationCanceledException) { }
+        finally { if (bridgeCheck == check) bridgeCheck = null; }
+    }
+
+    // The dispatcher owns the drag state. Workers receive an immutable
+    // snapshot and have exclusive access to the store until EndExport.
+    Task FinishDrag(bool dropped)
+    {
+        Dispatcher.VerifyAccess();
+        var wave = publishedWave;
+        publishedWave = null;
+        if (wave == null) return Task.CompletedTask;
         if (!dropped)
         {
-            if (existed) return;
-            try
-            {
-                if (File.Exists(path)) File.Delete(path);
-            }
-            catch { return; }
-            ExportManager.Remove(exportStore, path);
-            return;
+            if (exportJob != null) return Task.Run(() => UndoWave(wave));
+            UndoWave(wave);
         }
-        if (mode == ExportModes.Reaper && expected != null)
-            VerifyReaperDrop(path, existed, expected, baseline);
+        else if (wave.Target.Project is { } expected)
+        {
+            // Ignore heartbeats produced while the mouse was still moving.
+            double baseline = exportJob == null ? wave.Target.Heartbeat : Math.Max(wave.Target.Heartbeat, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            _ = VerifyReaperDrop(wave.Path, wave.Existed || wave.Referenced, expected, baseline);
+        }
+        return Task.CompletedTask;
     }
 
-    ExportCleanResult CleanExportsNow(int days, bool all, bool allLocations = false)
+    void UndoWave(PreparedWave wave)
     {
-        var directories = allLocations ? ExportManager.ManagedDirectories(library) : ExportManager.CheckedDirectories(library);
-        var cutoff = DateTime.UtcNow.AddDays(-Math.Max(0, days));
-        var result = ExportManager.Clean(exportStore, directories, cutoff, all);
-        if (result.Deleted > 0 || result.Locked > 0)
-            Status.Text = $"已清理 {result.Deleted} 个拖出文件（{ExportManager.FormatSize(result.FreedBytes)}）" +
-                (result.Locked > 0 ? $"，跳过 {result.Locked} 个占用文件" : "");
-        return result;
+        if (wave.Existed || wave.Referenced) return;
+        // An external editor may have replaced the file during the drag.
+        if (File.Exists(wave.Path))
+        {
+            if (!SoundFile.SameWave(wave.Path, wave.Clip, default)) return;
+            File.Delete(wave.Path);
+        }
+        if (wave.Target.Mode == ExportModes.Fixed) ExportManager.Remove(exportStore, wave.Path);
     }
 
-    void RunAutoCleanExports()
+    async Task RunAutoCleanExports()
     {
-        if (!library.AutoCleanExports) return;
+        if (!library.AutoCleanExports || exportJob != null || managingExports) return;
+        using var job = exportJob = new();
         int days = Math.Clamp(library.ExportRetentionDays <= 0 ? 30 : library.ExportRetentionDays, 1, 3650);
-        var result = ExportManager.Clean(exportStore, ExportManager.CheckedDirectories(library), DateTime.UtcNow.AddDays(-days), false);
-        if (result.Deleted > 0)
-            Status.Text = $"已自动清理 {result.Deleted} 个过期拖出文件（{ExportManager.FormatSize(result.FreedBytes)}）";
+        var dirs = ExportManager.CheckedDirectories(library);
+        try
+        {
+            var result = await Task.Run(() => ExportManager.Clean(exportStore, dirs, DateTime.UtcNow.AddDays(-days), false, job.Token, managedOnly: true));
+            if (result.Deleted > 0)
+                Status.Text = $"已自动清理 {result.Deleted} 个过期拖出文件（{ExportManager.FormatSize(result.FreedBytes)}）";
+        }
+        catch (OperationCanceledException) { Status.Text = "已停止清理"; }
+        catch (Exception ex) { Status.Text = "自动清理失败  " + ex.Message; }
+        finally { EndExport(); }
     }
 }

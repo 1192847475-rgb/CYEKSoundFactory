@@ -53,7 +53,7 @@ public partial class MainWindow
             try
             {
                 token.ThrowIfCancellationRequested();
-                return SoundFile.Read(path, report, token);
+                return WavePeaks.Prepare(SoundFile.Read(path, report, token), token);
             }
             finally { DecodeGate.Release(); }
         }, token);

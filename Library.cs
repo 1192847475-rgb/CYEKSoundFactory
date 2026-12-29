@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using System.ComponentModel;
 using System.IO.Enumeration;
 using System.Text.Json;
 using System.Windows;
@@ -9,7 +10,7 @@ namespace CYEKSoundFactory;
 
 // WPF indexes selected rows by hash. Loading peaks or changing a rating must
 // never change a row's identity while it is in the selection.
-public sealed class Entry(string path, long modified, long bytes, double seconds, int rate, int channels, int bits)
+public sealed class Entry(string path, long modified, long bytes, double seconds, int rate, int channels, int bits) : INotifyPropertyChanged
 {
     public string Path { get; init; } = path;
     public string FileName => System.IO.Path.GetFileName(Path);
@@ -19,19 +20,47 @@ public sealed class Entry(string path, long modified, long bytes, double seconds
     public int Rate { get; init; } = rate;
     public int Channels { get; init; } = channels;
     public int Bits { get; init; } = bits;
-    public string Name => System.IO.Path.GetFileNameWithoutExtension(Path);
-    public string Folder => System.IO.Path.GetDirectoryName(Path)!;
+    public string Name { get; } = System.IO.Path.GetFileNameWithoutExtension(path);
+    string? folder;
+    public string Folder => folder ??= System.IO.Path.GetDirectoryName(Path) ?? "";
+    internal void ShareFolder(string previous)
+    {
+        if (System.IO.Path.GetDirectoryName(Path.AsSpan()).SequenceEqual(previous)) folder = previous;
+    }
     public string Format => System.IO.Path.GetExtension(Path).TrimStart('.').ToUpperInvariant();
-    public string Duration => Seconds < 60 ? $"{Seconds:0.000} s" : TimeSpan.FromSeconds(Seconds).ToString(@"mm\:ss\.fff");
+    public string Duration => Seconds < 60 ? $"{Seconds:0.000} s" :
+        (Seconds >= 3600 ? $"{(long)(Seconds / 3600)}:" : "") + TimeSpan.FromSeconds(Seconds).ToString(@"mm\:ss\.fff");
     public string SampleRate => $"{Rate / 1000d:0.###} kHz";
     public string Depth => Bits == 0 ? "—" : $"{Bits} bit";
     public string Layout => Channels switch { 1 => "Mono", 2 => "Stereo", _ => $"{Channels} ch" };
     public string ChannelCount => $"{Channels} ch";
-    public int Rating { get; set; }
-    [System.Text.Json.Serialization.JsonIgnore] public float[]? Peaks;
-    [System.Text.Json.Serialization.JsonIgnore] public string[] Tags { get; set; } = [];
-    [System.Text.Json.Serialization.JsonIgnore] public string? Note { get; set; }
-    [System.Text.Json.Serialization.JsonIgnore] public bool Favorite { get; set; }
+    public event PropertyChangedEventHandler? PropertyChanged;
+    void Changed(string name) => PropertyChanged?.Invoke(this, new(name));
+    int rating;
+    bool favorite;
+    string[] tags = [];
+    string? note;
+    public int Rating { get => rating; set { rating = value; Changed(nameof(Rating)); Changed(nameof(RatingText)); } }
+    public string RatingText => Rating.ToString();
+    // Visible cells own the decoded floats. Scrolling through a whole library
+    // should not pin a second, expanded copy of every cached thumbnail.
+    WeakReference<float[]>? peaks;
+    [System.Text.Json.Serialization.JsonIgnore] public float[]? Peaks
+    {
+        get => peaks != null && peaks.TryGetTarget(out var value) ? value : null;
+        set => peaks = value == null ? null : new(value);
+    }
+    [System.Text.Json.Serialization.JsonIgnore] public string[] Tags
+    {
+        get => tags;
+        set { tags = value; Changed(nameof(Tags)); Changed(nameof(TagsText)); Changed(nameof(TagTip)); }
+    }
+    [System.Text.Json.Serialization.JsonIgnore] public string? Note
+    {
+        get => note;
+        set { note = value; Changed(nameof(Note)); Changed(nameof(NoteMark)); Changed(nameof(TagTip)); }
+    }
+    [System.Text.Json.Serialization.JsonIgnore] public bool Favorite { get => favorite; set { favorite = value; Changed(nameof(Favorite)); } }
     [System.Text.Json.Serialization.JsonIgnore] public string TagsText => string.Join("  ", Tags);
     [System.Text.Json.Serialization.JsonIgnore] public string NoteMark => string.IsNullOrWhiteSpace(Note) ? "" : "✎";
     [System.Text.Json.Serialization.JsonIgnore] public string TagTip =>
@@ -88,7 +117,8 @@ public static class ExportStorage
         string x = Key(a), y = Key(b);
         if (x.Length == 0 || y.Length == 0) return false;
         if (x == y) return true;
-        return x.StartsWith(y + "\\", StringComparison.Ordinal) || y.StartsWith(x + "\\", StringComparison.Ordinal);
+        static string Prefix(string dir) => Path.EndsInDirectorySeparator(dir) ? dir : dir + "\\";
+        return x.StartsWith(Prefix(y), StringComparison.Ordinal) || y.StartsWith(Prefix(x), StringComparison.Ordinal);
     }
     public static ExportLocation? CurrentFixed(Library library) =>
         library.ExportLocations.FirstOrDefault(l => l.Id == library.CurrentExportLocation) ?? library.ExportLocations.FirstOrDefault();
@@ -198,27 +228,61 @@ public class Library
     public static string RealFolderKey(string path) => RealPrefix + path;
     public static string VirtualFolderKey(string id) => VirtualPrefix + id;
     // Older libraries stored a plain directory path; normalize it to a node key.
-    public static string? NormalizeFolderKey(string? value) =>
-        string.IsNullOrEmpty(value) ? null :
-        value.StartsWith(RealPrefix, StringComparison.OrdinalIgnoreCase) || value.StartsWith(VirtualPrefix, StringComparison.OrdinalIgnoreCase)
-            ? value : RealPrefix + value;
+    // R:\ and V:\ are also legal drive roots. A prefixed UNC path
+    // (r:\\server\share) retains both leading separators after its key.
+    internal static bool IsFolderKey(string value) =>
+        (value.StartsWith(RealPrefix, StringComparison.OrdinalIgnoreCase) ||
+         value.StartsWith(VirtualPrefix, StringComparison.OrdinalIgnoreCase)) &&
+        (value.Length == 2 || value[2] is not ('\\' or '/') || value.StartsWith(@"r:\\", StringComparison.OrdinalIgnoreCase));
+
+    public static string? NormalizeFolderKey(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return null;
+        if (IsFolderKey(value))
+        {
+            if (value.StartsWith(VirtualPrefix, StringComparison.OrdinalIgnoreCase)) return value;
+            if (!Path.EndsInDirectorySeparator(value)) return value;
+            value = value[2..];
+        }
+        return RealFolderKey(Path.TrimEndingDirectorySeparator(value));
+    }
     public void Normalize()
     {
-        Roots ??= [];
-        Ratings = new(Ratings ?? [], StringComparer.OrdinalIgnoreCase);
-        Tags = new(Tags ?? [], StringComparer.OrdinalIgnoreCase);
-        Notes = new(Notes ?? [], StringComparer.OrdinalIgnoreCase);
-        Favorites = new(Favorites ?? [], StringComparer.OrdinalIgnoreCase);
-        Folders ??= [];
-        Folders.RemoveAll(v => v == null || string.IsNullOrWhiteSpace(v.Id));
+        // Legacy JSON can contain differently cased keys for the same Windows
+        // path. Merge these deterministically instead of failing the whole load.
+        static Dictionary<string, T> Merge<T>(Dictionary<string, T>? source, bool directory = false)
+        {
+            var result = new Dictionary<string, T>(StringComparer.OrdinalIgnoreCase);
+            if (source != null)
+                foreach (var (key, value) in source)
+                    if (!string.IsNullOrWhiteSpace(key) && value != null)
+                        result[directory ? Path.TrimEndingDirectorySeparator(key) : key] = value;
+            return result;
+        }
+        Roots = (Roots ?? []).Where(p => !string.IsNullOrWhiteSpace(p) && !p.Contains('\0'))
+            .Select(p => Path.TrimEndingDirectorySeparator(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        RackDb = double.IsFinite(RackDb) ? Math.Clamp(RackDb, -60, 0) : -12;
+        MonitorDb = double.IsFinite(MonitorDb) ? Math.Clamp(MonitorDb, -60, 0) : -12;
+        Ratings = Merge(Ratings);
+        foreach (var key in Ratings.Where(p => p.Value is < 1 or > 5).Select(p => p.Key).ToArray()) Ratings.Remove(key);
+        Tags = Merge(Tags);
+        foreach (var (key, values) in Tags)
+            if (values.Any(string.IsNullOrWhiteSpace)) Tags[key] = values.Where(t => !string.IsNullOrWhiteSpace(t)).ToArray();
+        Notes = Merge(Notes);
+        Favorites = new((Favorites ?? []).Where(p => !string.IsNullOrWhiteSpace(p)), StringComparer.OrdinalIgnoreCase);
+        Folders = (Folders ?? []).Where(v => v != null && !string.IsNullOrWhiteSpace(v.Id))
+            .DistinctBy(v => v.Id, StringComparer.OrdinalIgnoreCase).ToList();
         foreach (var folder in Folders)
         {
+            folder.Parent = NormalizeFolderKey(folder.Parent);
             folder.Name ??= "";
             if (string.IsNullOrWhiteSpace(folder.Name)) folder.Name = "文件夹";
         }
-        FolderParents = new(FolderParents ?? [], StringComparer.OrdinalIgnoreCase);
-        FolderNames = new(FolderNames ?? [], StringComparer.OrdinalIgnoreCase);
-        QuickAccess = (QuickAccess ?? []).Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        FolderParents = Merge(FolderParents, true);
+        foreach (var (path, parent) in FolderParents) FolderParents[path] = NormalizeFolderKey(parent) ?? "";
+        FolderNames = Merge(FolderNames, true);
+        QuickAccess = (QuickAccess ?? []).Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => IsFolderKey(p) ? NormalizeFolderKey(p)! : p).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         Wide ??= new();
         Narrow ??= new();
         ExportMode = ExportModes.Parse(ExportMode);
@@ -228,8 +292,8 @@ public class Library
         {
             if (item == null || string.IsNullOrWhiteSpace(item.Path)) continue;
             item.Path = ExportStorage.NormPath(item.Path);
-            if (locations.Any(l => string.Equals(l.Path, item.Path, StringComparison.OrdinalIgnoreCase))) continue;
-            if (string.IsNullOrWhiteSpace(item.Id)) item.Id = Guid.NewGuid().ToString("N");
+            if (locations.Any(l => string.Equals(Path.TrimEndingDirectorySeparator(l.Path), Path.TrimEndingDirectorySeparator(item.Path), StringComparison.OrdinalIgnoreCase))) continue;
+            if (string.IsNullOrWhiteSpace(item.Id) || locations.Any(l => l.Id == item.Id)) item.Id = Guid.NewGuid().ToString("N");
             if (string.IsNullOrWhiteSpace(item.Name)) item.Name = ExportStorage.FolderName(item.Path);
             item.Name = item.Name.Trim();
             locations.Add(item);
@@ -275,10 +339,17 @@ public class Library
         Directory.CreateDirectory(Home);
         var target = Path.Combine(Home, name);
         var temp = target + Guid.NewGuid().ToString("N") + ".tmp";
-        using (var output = File.Create(temp)) JsonSerializer.Serialize(output, value, new JsonSerializerOptions { IgnoreReadOnlyProperties = true });
-        File.Move(temp, target, true);
+        try
+        {
+            using (var output = File.Create(temp)) JsonSerializer.Serialize(output, value, new JsonSerializerOptions { IgnoreReadOnlyProperties = true });
+            File.Move(temp, target, true);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
     }
     public void Save() => Store("library.json", this);
+    // Keep existing UTF-16 limits without splitting a supplementary character.
+    internal static string LimitText(string text, int limit) => text.Length <= limit ? text :
+        text[..(char.IsHighSurrogate(text[limit - 1]) ? limit - 1 : limit)];
     public static bool Supported(string path) => IsSupported(path.AsSpan());
     static bool IsSupported(ReadOnlySpan<char> path)
     {
@@ -324,36 +395,77 @@ public class Library
     }
 
     // Binary index: much faster than re-parsing a large JSON document on every scan.
-    static Dictionary<string, Entry> LoadIndex()
+    static Dictionary<string, Entry> LoadIndex(CancellationToken token, out bool rewrite)
     {
+        rewrite = true;
+        static bool Valid(string path, long modified, long bytes, double seconds, int rate, int channels, int bits) =>
+            !string.IsNullOrEmpty(path) && !path.Contains('\0') && modified >= 0 && modified <= DateTime.MaxValue.Ticks &&
+            bytes > 0 && seconds > 0 && seconds < TimeSpan.MaxValue.TotalSeconds && rate > 0 &&
+            channels is > 0 and <= 1024 && bits is 0 or 8 or 16 or 24 or 32 or 64;
         var map = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
         try
         {
             var target = Path.Combine(Home, IndexFile);
             if (File.Exists(target))
             {
-                using var stream = File.OpenRead(target);
+                using var file = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
+                using var stream = new BufferedStream(file, 1 << 16);
                 using var reader = new BinaryReader(stream, System.Text.Encoding.UTF8);
                 if (!reader.ReadBytes(IndexMagic.Length).AsSpan().SequenceEqual(IndexMagic)) return map;
                 int count = reader.ReadInt32();
-                if (count < 0 || count > stream.Length / 24) return map;
+                if (count < 0) return map;
+                // Size the map up front: growing to 331k entries otherwise rehashes a dozen times.
+                map = new Dictionary<string, Entry>((int)Math.Min((file.Length - 12) / 38, Math.Min(count, 500000)), StringComparer.OrdinalIgnoreCase);
+                var pathBuffer = new byte[1024];
+                var utf8 = new System.Text.UTF8Encoding(false, true);
+                string previous = "";
+                HashSet<string>? duplicates = null;
                 for (int i = 0; i < count; i++)
                 {
-                    var path = reader.ReadString();
+                    token.ThrowIfCancellationRequested();
+                    int length = reader.Read7BitEncodedInt();
+                    if (length is <= 0 or > 131072) throw new InvalidDataException();
+                    if (length > pathBuffer.Length) pathBuffer = new byte[length];
+                    stream.ReadExactly(pathBuffer.AsSpan(0, length));
                     long modified = reader.ReadInt64(), bytes = reader.ReadInt64();
                     double seconds = reader.ReadDouble();
                     int rate = reader.ReadInt32(), channels = reader.ReadInt32(), bits = reader.ReadInt32();
-                    map[path] = new Entry(path, modified, bytes, seconds, rate, channels, bits);
+                    string path;
+                    try { path = utf8.GetString(pathBuffer, 0, length); }
+                    catch (System.Text.DecoderFallbackException) { continue; }
+                    if (!Valid(path, modified, bytes, seconds, rate, channels, bits)) continue;
+                    var item = new Entry(path, modified, bytes, seconds, rate, channels, bits);
+                    item.ShareFolder(previous);
+                    previous = item.Folder;
+                    if (duplicates?.Contains(path) == true) continue;
+                    if (!map.TryAdd(path, item))
+                    {
+                        // A conflicting pair has no trustworthy winner.
+                        map.Remove(path);
+                        (duplicates ??= new(StringComparer.OrdinalIgnoreCase)).Add(path);
+                    }
                 }
+                rewrite = map.Count != count || stream.Position != file.Length;
                 return map;
             }
             if (File.Exists(Path.Combine(Home, "index.json")))
-                foreach (var x in Load<List<Entry>>("index.json"))
-                    if (x != null && !string.IsNullOrEmpty(x.Path)) map[x.Path] = x;
+                foreach (var record in Load<List<JsonElement>>("index.json"))
+                {
+                    token.ThrowIfCancellationRequested();
+                    Entry? x;
+                    try { x = record.Deserialize<Entry>(); }
+                    catch (JsonException) { continue; }
+                    if (x != null && Valid(x.Path, x.Modified, x.Bytes, x.Seconds, x.Rate, x.Channels, x.Bits))
+                    {
+                        x.Rating = 0; // Ratings are owned by library.json, never by the header cache.
+                        map[x.Path] = x;
+                    }
+                }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or FormatException or ArgumentException)
         {
-            map.Clear();
+            // Keep complete rows before a torn record. Scan still verifies
+            // timestamps and lengths and rewrites the damaged index.
         }
         return map;
     }
@@ -363,23 +475,27 @@ public class Library
         Directory.CreateDirectory(Home);
         var target = Path.Combine(Home, IndexFile);
         var temp = target + Guid.NewGuid().ToString("N") + ".tmp";
-        using (var stream = File.Create(temp))
-        using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8))
+        try
         {
-            writer.Write(IndexMagic);
-            writer.Write(items.Count);
-            foreach (var x in items)
+            using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
+            using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8))
             {
-                writer.Write(x.Path);
-                writer.Write(x.Modified);
-                writer.Write(x.Bytes);
-                writer.Write(x.Seconds);
-                writer.Write(x.Rate);
-                writer.Write(x.Channels);
-                writer.Write(x.Bits);
+                writer.Write(IndexMagic);
+                writer.Write(items.Count);
+                foreach (var x in items)
+                {
+                    writer.Write(x.Path);
+                    writer.Write(x.Modified);
+                    writer.Write(x.Bytes);
+                    writer.Write(x.Seconds);
+                    writer.Write(x.Rate);
+                    writer.Write(x.Channels);
+                    writer.Write(x.Bits);
+                }
             }
+            File.Move(temp, target, true);
         }
-        File.Move(temp, target, true);
+        finally { if (File.Exists(temp)) File.Delete(temp); }
         try
         {
             var legacy = Path.Combine(Home, "index.json");
@@ -391,7 +507,7 @@ public class Library
     public static (List<Entry> Items, int Failed) Scan(string[] roots, IProgress<ScanProgress> progress, CancellationToken token)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var cache = LoadIndex();
+        token.ThrowIfCancellationRequested();
         var pending = new List<FoundFile>();
         var clock = Stopwatch.StartNew();
         long lastReport = -1000;
@@ -404,23 +520,32 @@ public class Library
             progress.Report(new(count, total, name));
         }
         int failed = 0;
-        foreach (var root in roots)
+        void CollectFiles()
         {
-            try
+            foreach (var root in roots)
             {
-                foreach (var file in EnumerateFiles(root, token))
+                try
                 {
-                    if (!seen.Add(file.Path)) continue;
-                    pending.Add(file);
-                    if (pending.Count % 256 == 0) Report(pending.Count, 0, Path.GetFileName(file.Path));
+                    foreach (var file in EnumerateFiles(root, token))
+                    {
+                        if (!seen.Add(file.Path)) continue;
+                        pending.Add(file);
+                        if (pending.Count % 256 == 0) Report(pending.Count, 0, Path.GetFileName(file.Path));
+                    }
                 }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { failed++; }
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { failed++; }
         }
+        // The directory walk and binary cache read have no shared mutable state.
+        Dictionary<string, Entry>? cache = null;
+        bool rewrite = false;
+        Parallel.Invoke(new ParallelOptions { CancellationToken = token }, CollectFiles, () => cache = LoadIndex(token, out rewrite));
         var items = new Entry?[pending.Count];
         var todo = new List<int>();
+        int cachedCount = cache!.Count;
         for (int i = 0; i < pending.Count; i++)
         {
+            token.ThrowIfCancellationRequested();
             var file = pending[i];
             if (cache.TryGetValue(file.Path, out var cached) && cached.Modified == file.Modified && cached.Bytes == file.Bytes)
                 items[i] = cached;
@@ -460,7 +585,9 @@ public class Library
         progress.Report(new(pending.Count, pending.Count, "正在保存索引…"));
         var result = new List<Entry>(pending.Count);
         foreach (var item in items) if (item != null) result.Add(item);
-        StoreIndex(result);
+        // Rewriting the 55 MB index on every start is wasted work when nothing changed,
+        // but a legacy index.json still needs one scan to migrate to index.bin.
+        if (rewrite || todo.Count > 0 || cachedCount != result.Count || !File.Exists(Path.Combine(Home, IndexFile))) StoreIndex(result);
         return (result, failed + failedProbe);
     }
 }
@@ -468,7 +595,18 @@ public class Library
 public class Stars : FrameworkElement
 {
     public event Action<Entry, int>? Rate;
-    public Stars() { Cursor = Cursors.Hand; ToolTip = "单击评分，再次点击同一颗星取消"; DataContextChanged += (_, _) => InvalidateVisual(); }
+    public Stars()
+    {
+        DataContextChanged += (_, e) =>
+        {
+            Cursor = e.NewValue is Entry ? Cursors.Hand : null;
+            ToolTip = e.NewValue is Entry ? "单击评分，再次点击同一颗星取消" : null;
+            if (e.OldValue is Entry old) PropertyChangedEventManager.RemoveHandler(old, Redraw, nameof(Entry.Rating));
+            if (e.NewValue is Entry row) PropertyChangedEventManager.AddHandler(row, Redraw, nameof(Entry.Rating));
+            InvalidateVisual();
+        };
+    }
+    void Redraw(object? sender, PropertyChangedEventArgs e) => InvalidateVisual();
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         if (DataContext is Entry row)
@@ -482,27 +620,46 @@ public class Stars : FrameworkElement
     {
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
         if (DataContext is not Entry item) return;
-        for (int i = 0; i < 5; i++)
-        {
-            var shape = new StreamGeometry();
-            using (var g = shape.Open())
-            {
-                for (int k = 0; k < 10; k++)
-                {
-                    double rad = k % 2 == 0 ? 7.2 : 3.6;
-                    Point p = new(9 + i * 18 + Math.Sin(k * Math.PI / 5) * rad, ActualHeight * .5 - Math.Cos(k * Math.PI / 5) * rad);
-                    if (k == 0) g.BeginFigure(p, true, true); else g.LineTo(p, true, false);
-                }
-            }
-            dc.DrawGeometry(i < item.Rating ? Paint.Amber : null, new Pen(i < item.Rating ? Paint.Amber : Themes.Ink("Outline"), 1), shape);
-        }
+        var fill = Paint.Amber;
+        var on = new Pen(fill, 1);
+        var off = new Pen(Themes.Ink("Outline"), 1);
+        double offset = ActualHeight * .5 - 14;
+        if (offset != 0) dc.PushTransform(new TranslateTransform(0, offset));
+        for (int i = 0; i < shapes.Length; i++)
+            dc.DrawGeometry(i < item.Rating ? fill : null, i < item.Rating ? on : off, shapes[i]);
+        if (offset != 0) dc.Pop();
     }
+    static readonly StreamGeometry[] shapes = Enumerable.Range(0, 5).Select(i =>
+    {
+        var shape = new StreamGeometry();
+        using (var g = shape.Open())
+        {
+            for (int k = 0; k < 10; k++)
+            {
+                double rad = k % 2 == 0 ? 7.2 : 3.6;
+                Point p = new(9 + i * 18 + Math.Sin(k * Math.PI / 5) * rad, 14 - Math.Cos(k * Math.PI / 5) * rad);
+                if (k == 0) g.BeginFigure(p, true, true); else g.LineTo(p, true, false);
+            }
+        }
+        shape.Freeze();
+        return shape;
+    }).ToArray();
 }
 
 public class Heart : FrameworkElement
 {
     public event Action<Entry>? Toggled;
-    public Heart() { Cursor = Cursors.Hand; ToolTip = "收藏 / 取消收藏"; DataContextChanged += (_, _) => InvalidateVisual(); }
+    public Heart()
+    {
+        Cursor = Cursors.Hand; ToolTip = "收藏 / 取消收藏（F）";
+        DataContextChanged += (_, e) =>
+        {
+            if (e.OldValue is Entry old) PropertyChangedEventManager.RemoveHandler(old, Redraw, nameof(Entry.Favorite));
+            if (e.NewValue is Entry row) PropertyChangedEventManager.AddHandler(row, Redraw, nameof(Entry.Favorite));
+            InvalidateVisual();
+        };
+    }
+    void Redraw(object? sender, PropertyChangedEventArgs e) => InvalidateVisual();
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         if (DataContext is Entry row)
@@ -517,68 +674,103 @@ public class Heart : FrameworkElement
         if (DataContext is not Entry item) return;
         double s = Math.Min(ActualWidth, ActualHeight) / 20.0;
         double ox = (ActualWidth - 20 * s) / 2, oy = (ActualHeight - 20 * s) / 2;
+        if (s <= 0) return;
+        bool transform = s != 1 || ox != 0 || oy != 0;
+        if (transform) dc.PushTransform(new MatrixTransform(s, 0, 0, s, ox, oy));
+        dc.DrawGeometry(item.Favorite ? Paint.Amber : null, new Pen(item.Favorite ? Paint.Amber : Themes.Ink("Outline"), 1.4 / s), shape);
+        if (transform) dc.Pop();
+    }
+    static readonly StreamGeometry shape = MakeHeart();
+    static StreamGeometry MakeHeart()
+    {
         var shape = new StreamGeometry();
         using (var g = shape.Open())
         {
-            g.BeginFigure(new Point(ox + 10 * s, oy + 17.5 * s), true, true);
-            g.BezierTo(new Point(ox + 2 * s, oy + 12 * s), new Point(ox + .5 * s, oy + 8 * s), new Point(ox + .5 * s, oy + 6 * s), true, false);
-            g.BezierTo(new Point(ox + .5 * s, oy + 1.5 * s), new Point(ox + 6.5 * s, oy + .5 * s), new Point(ox + 10 * s, oy + 5 * s), true, false);
-            g.BezierTo(new Point(ox + 13.5 * s, oy + .5 * s), new Point(ox + 19.5 * s, oy + 1.5 * s), new Point(ox + 19.5 * s, oy + 6 * s), true, false);
-            g.BezierTo(new Point(ox + 19.5 * s, oy + 8 * s), new Point(ox + 18 * s, oy + 12 * s), new Point(ox + 10 * s, oy + 17.5 * s), true, false);
+            g.BeginFigure(new Point(10, 17.5), true, true);
+            g.BezierTo(new Point(2, 12), new Point(.5, 8), new Point(.5, 6), true, false);
+            g.BezierTo(new Point(.5, 1.5), new Point(6.5, .5), new Point(10, 5), true, false);
+            g.BezierTo(new Point(13.5, .5), new Point(19.5, 1.5), new Point(19.5, 6), true, false);
+            g.BezierTo(new Point(19.5, 8), new Point(18, 12), new Point(10, 17.5), true, false);
         }
-        dc.DrawGeometry(item.Favorite ? Paint.Amber : null, new Pen(item.Favorite ? Paint.Amber : Themes.Ink("Outline"), 1.4), shape);
+        shape.Freeze();
+        return shape;
     }
 }
 
 public class Spark : FrameworkElement
 {
     static readonly SemaphoreSlim workers = new(2);
+    readonly System.Windows.Threading.DispatcherTimer delay = new() { Interval = TimeSpan.FromMilliseconds(55) };
     CancellationTokenSource? pending;
     static int Expected(Entry item) => PeakCache.Bins * item.Channels;
-    static bool Ready(Entry item) => item.Peaks != null && (item.Peaks.Length == 0 || item.Peaks.Length == Expected(item));
+    float[]? visible;
+    bool Ready(Entry item)
+    {
+        visible = item.Peaks;
+        return visible != null && (visible.Length == 0 || visible.Length == Expected(item));
+    }
     public Spark()
     {
-        DataContextChanged += (_, _) => Start();
+        DataContextChanged += (_, _) => Queue();
+        Loaded += (_, _) => { if (pending == null) Queue(); };
         Unloaded += (_, _) => Cancel();
+        delay.Tick += (_, _) => Start();
     }
     void Cancel()
     {
+        delay.Stop();
         pending?.Cancel();
         pending = null;
+        visible = null;
     }
-    async void Start()
+    void Queue()
     {
-        // Scrolling recycles this cell quickly; cancel the previous decode instead
-        // of queueing work for rows that are no longer visible.
+        // Most rows disappear before the delay expires during rapid paging.
+        // Don't create an async operation (and cancellation exception) for them.
         Cancel();
         InvalidateVisual();
         if (DataContext is not Entry item || Ready(item)) return;
-        var cts = pending = new CancellationTokenSource();
+        visible = PeakCache.TryMemory(item);
+        if (visible != null) item.Peaks = visible;
+        else if (IsLoaded) delay.Start();
+    }
+    async void Start()
+    {
+        delay.Stop();
+        if (!IsLoaded || DataContext is not Entry item) return;
+        using var cts = pending = new CancellationTokenSource();
         var token = cts.Token;
         bool acquired = false;
         try
         {
             await workers.WaitAsync(token);
             acquired = true;
-            if (!ReferenceEquals(DataContext, item) || Ready(item) || token.IsCancellationRequested) return;
+            if (token.IsCancellationRequested || !ReferenceEquals(DataContext, item)) return;
+            if (Ready(item)) { InvalidateVisual(); return; }
             var peaks = await Task.Run(() =>
             {
+                var cached = PeakCache.Get(item.Path, item.Modified, item.Bytes, item.Channels);
+                if (cached != null) return cached;
                 var result = SoundFile.Peaks(item.Path, PeakCache.Bins, token);
                 if (!token.IsCancellationRequested && result.Length == Expected(item) && item.Channels <= PeakCache.MaxChannels)
                     PeakCache.Put(item.Path, item.Modified, item.Bytes, item.Channels, result);
                 return result;
             }, token);
             if (token.IsCancellationRequested || !ReferenceEquals(DataContext, item)) return;
-            item.Peaks = peaks;
+            item.Peaks = visible = peaks;
             InvalidateVisual();
         }
         catch (OperationCanceledException) { }
         catch { if (!token.IsCancellationRequested) item.Peaks = []; }
-        finally { if (acquired) workers.Release(); }
+        finally
+        {
+            if (pending == cts) pending = null;
+            if (acquired) workers.Release();
+        }
     }
     protected override void OnRender(DrawingContext dc)
     {
-        if (DataContext is not Entry item || item.Peaks is not { Length: > 0 } values) return;
+        if (DataContext is not Entry item || (visible ?? item.Peaks) is not { Length: > 0 } values) return;
         int ch = item.Channels, bins = PeakCache.Bins;
         if (ch < 1 || values.Length != bins * ch) return;
         float max = 0;
@@ -588,15 +780,24 @@ public class Spark : FrameworkElement
         // Stack one row per channel (left on top for stereo), sharing the scale
         // so quieter channels still read as quieter.
         double band = ActualHeight / ch, scale = Math.Max(.01, (band / 2 - 1) / max);
-        for (int c = 0; c < ch; c++)
+        // One drawing references the live theme pen once, instead of building
+        // hundreds of WPF Freezable contexts per recycled stereo thumbnail.
+        var shape = new StreamGeometry();
+        using (var g = shape.Open())
         {
-            double mid = (c + .5) * band;
-            int row = c * bins;
-            for (int i = 0; i < bins; i++)
+            for (int c = 0; c < ch; c++)
             {
-                double x = (i + .5) * ActualWidth / bins, h = Math.Max(.45, values[row + i] * scale);
-                dc.DrawLine(pen, new(x, mid - h), new(x, mid + h));
+                double mid = (c + .5) * band;
+                int row = c * bins;
+                for (int i = 0; i < bins; i++)
+                {
+                    double x = (i + .5) * ActualWidth / bins, h = Math.Max(.45, values[row + i] * scale);
+                    g.BeginFigure(new(x, mid - h), false, false);
+                    g.LineTo(new(x, mid + h), true, false);
+                }
             }
         }
+        shape.Freeze();
+        dc.DrawGeometry(null, pen, shape);
     }
 }

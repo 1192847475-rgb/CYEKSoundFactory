@@ -17,6 +17,9 @@ public sealed class ExportEntry
     public DateTime CreatedUtc { get; set; }
     public DateTime LastUsedUtc { get; set; }
     public bool Pinned { get; set; }
+    public DateTime WrittenUtc { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Managed => !string.IsNullOrWhiteSpace(Hash) && Kind is "FX" or "Clip";
 }
 
 public sealed class ExportStore
@@ -30,21 +33,26 @@ public static class ExportManager
 {
     public const int MaxListed = 200;
 
-    public static string Hash(Clip clip)
+    public static string Hash(Clip clip, CancellationToken token = default)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         Span<byte> head = stackalloc byte[8];
         BitConverter.TryWriteBytes(head[..4], clip.Rate);
         BitConverter.TryWriteBytes(head[4..], clip.Channels);
         hash.AppendData(head);
-        hash.AppendData(MemoryMarshal.AsBytes(clip.Data.AsSpan()));
+        const int block = 65536;
+        for (int i = 0; i < clip.Data.Length; i += block)
+        {
+            token.ThrowIfCancellationRequested();
+            hash.AppendData(MemoryMarshal.AsBytes(clip.Data.AsSpan(i, Math.Min(block, clip.Data.Length - i))));
+        }
         return Convert.ToHexString(hash.GetHashAndReset().AsSpan(0, 4)).ToLowerInvariant();
     }
 
     public static string SafeName(string name)
     {
         var invalid = Path.GetInvalidFileNameChars();
-        var chars = name[..Math.Min(80, name.Length)].Select(c => invalid.Contains(c) ? '_' : c).ToArray();
+        var chars = Library.LimitText(name, 80).Select(c => invalid.Contains(c) ? '_' : c).ToArray();
         var clean = new string(chars).Trim().TrimEnd('.');
         return clean.Length == 0 ? "Sample" : clean;
     }
@@ -62,6 +70,7 @@ public static class ExportManager
     {
         var store = Library.Load<ExportStore>("exports.json");
         store.Items ??= [];
+        store.Items.RemoveAll(x => x == null || string.IsNullOrWhiteSpace(x.Path));
         return store;
     }
 
@@ -102,28 +111,55 @@ public static class ExportManager
     public static DateTime LastUsed(ExportEntry entry) =>
         entry.LastUsedUtc == default ? entry.CreatedUtc : entry.LastUsedUtc;
 
-    public static List<ExportEntry> Sync(ExportStore store, IEnumerable<string> directories, bool save = true)
+    // The management UI never needs to discover or adopt unrelated WAV files.
+    public static List<ExportEntry> ManagedFiles(ExportStore store, IEnumerable<string> directories, CancellationToken token)
+    {
+        var allowed = directories.Select(d => Path.TrimEndingDirectorySeparator(Path.GetFullPath(d)))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var result = new List<ExportEntry>();
+        foreach (var entry in store.Items)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!entry.Managed || !Path.IsPathFullyQualified(entry.Path)) continue;
+            try
+            {
+                var info = new FileInfo(entry.Path);
+                if (info.DirectoryName == null || !allowed.Contains(info.DirectoryName) ||
+                    !info.Extension.Equals(".wav", StringComparison.OrdinalIgnoreCase) ||
+                    !info.Exists || info.Length != entry.Bytes ||
+                    entry.WrittenUtc != default && entry.WrittenUtc != info.LastWriteTimeUtc) continue;
+                result.Add(entry);
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException or NotSupportedException) { }
+        }
+        return result.OrderByDescending(LastUsed).ToList();
+    }
+
+    public static List<ExportEntry> Sync(ExportStore store, IEnumerable<string> directories, bool save = true, CancellationToken token = default)
     {
         store.Items ??= [];
         bool changed = false;
         var known = new Dictionary<string, ExportEntry>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in store.Items)
         {
-            if (string.IsNullOrWhiteSpace(entry.Path)) continue;
+            token.ThrowIfCancellationRequested();
+            if (entry == null || string.IsNullOrWhiteSpace(entry.Path)) continue;
             try { entry.Path = Path.GetFullPath(entry.Path); } catch { continue; }
             known[entry.Path] = entry;
         }
         var result = new List<ExportEntry>();
+        var scanned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var raw in directories)
         {
             if (string.IsNullOrWhiteSpace(raw)) continue;
             string dir;
             try { dir = Path.GetFullPath(raw); } catch { continue; }
-            if (!Directory.Exists(dir)) continue;
+            if (!Directory.Exists(dir) || !scanned.Add(Path.TrimEndingDirectorySeparator(dir))) continue;
             IEnumerable<string> files;
-            try { files = Directory.EnumerateFiles(dir, "*.wav"); } catch { continue; }
+            try { files = Directory.GetFiles(dir, "*.wav"); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
             foreach (var file in files)
             {
+                token.ThrowIfCancellationRequested();
                 string full;
                 FileInfo info;
                 try
@@ -148,6 +184,12 @@ public static class ExportManager
                 }
                 else
                 {
+                    if (entry.Managed && (entry.Bytes != info.Length ||
+                        entry.WrittenUtc != default && entry.WrittenUtc != info.LastWriteTimeUtc))
+                    {
+                        entry.Hash = "";
+                        changed = true;
+                    }
                     if (entry.Bytes != info.Length) { entry.Bytes = info.Length; changed = true; }
                     if (entry.CreatedUtc == default) { entry.CreatedUtc = info.CreationTimeUtc; changed = true; }
                     if (entry.LastUsedUtc == default) { entry.LastUsedUtc = info.LastWriteTimeUtc; changed = true; }
@@ -155,7 +197,8 @@ public static class ExportManager
                 result.Add(entry);
             }
         }
-        int removed = store.Items.RemoveAll(e => string.IsNullOrWhiteSpace(e.Path) || !File.Exists(e.Path));
+        // An offline drive must not lose its pin records when a different location is scanned.
+        int removed = store.Items.RemoveAll(e => e == null || string.IsNullOrWhiteSpace(e.Path));
         if (removed > 0) changed = true;
         if (save && changed) Save(store);
         return result.OrderByDescending(LastUsed).ThenBy(e => Path.GetFileName(e.Path), StringComparer.OrdinalIgnoreCase).ToList();
@@ -185,18 +228,24 @@ public static class ExportManager
     public static void Record(ExportStore store, string path, Clip clip, bool rack, string hash, DateTime nowUtc)
     {
         path = Path.GetFullPath(path);
-        var entry = store.Items.FirstOrDefault(e => string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase));
-        if (entry == null)
+        int index = store.Items.FindIndex(e => string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase));
+        var previous = index < 0 ? null : store.Items[index];
+        var info = new FileInfo(path);
+        var next = new ExportEntry
         {
-            entry = new ExportEntry { Path = path, CreatedUtc = nowUtc };
-            store.Items.Add(entry);
+            Path = path, CreatedUtc = previous?.CreatedUtc ?? nowUtc, Pinned = previous?.Pinned ?? false,
+            Hash = hash, Kind = rack ? "FX" : "Clip", Seconds = clip.Seconds,
+            Bytes = info.Length, WrittenUtc = info.LastWriteTimeUtc, LastUsedUtc = nowUtc
+        };
+        if (index < 0) store.Items.Add(next);
+        else store.Items[index] = next;
+        try { Save(store); }
+        catch
+        {
+            if (previous == null) store.Items.Remove(next);
+            else store.Items[index] = previous;
+            throw;
         }
-        entry.Hash = hash;
-        entry.Kind = rack ? "FX" : "Clip";
-        entry.Seconds = clip.Seconds;
-        try { entry.Bytes = new FileInfo(path).Length; } catch { }
-        entry.LastUsedUtc = nowUtc;
-        Save(store);
     }
 
     public static void Remove(ExportStore store, string path)
@@ -207,13 +256,15 @@ public static class ExportManager
         if (removed > 0) Save(store);
     }
 
-    public static void WriteClip(string path, Clip clip)
+    public static void WriteClip(string path, Clip clip, CancellationToken token = default)
     {
-        string temp = path + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp.wav";
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            SoundFile.Write(temp, clip);
-            File.Move(temp, path, true);
+            SoundFile.Write(temp, clip, token);
+            token.ThrowIfCancellationRequested();
+            // Drag exports never own a pre-existing file, even if its size is wrong.
+            File.Move(temp, path);
         }
         finally
         {
@@ -221,29 +272,40 @@ public static class ExportManager
         }
     }
 
-    public static ExportCleanResult Clean(ExportStore store, IEnumerable<string> directories, DateTime cutoffUtc, bool all)
+    public static ExportCleanResult Clean(ExportStore store, IEnumerable<string> directories, DateTime cutoffUtc, bool all,
+        CancellationToken token = default, bool managedOnly = false)
     {
-        var entries = Sync(store, directories, save: false);
-        int deleted = 0, locked = 0, kept = 0;
+        var entries = managedOnly ? ManagedFiles(store, directories, token) : Sync(store, directories, save: false, token: token);
+        return DeleteSelected(store, entries.Where(e => all || LastUsed(e) < cutoffUtc).ToList(), token,
+            entries.Count);
+    }
+
+    internal static ExportCleanResult DeleteSelected(ExportStore store, List<ExportEntry> targets, CancellationToken token, int total)
+    {
+        int deleted = 0, locked = 0, kept = total - targets.Count;
         long freed = 0;
-        bool changed = false;
-        foreach (var entry in entries.ToList())
+        var removed = new HashSet<ExportEntry>();
+        foreach (var entry in targets)
         {
+            if (token.IsCancellationRequested) break;
             if (entry.Pinned) { kept++; continue; }
-            if (!all && LastUsed(entry) >= cutoffUtc) { kept++; continue; }
             try
             {
                 if (!File.Exists(entry.Path)) continue;
-                long bytes = new FileInfo(entry.Path).Length;
+                var info = new FileInfo(entry.Path);
+                long bytes = info.Length;
+                if (bytes != entry.Bytes || entry.WrittenUtc != default && entry.WrittenUtc != info.LastWriteTimeUtc)
+                { kept++; continue; }
                 File.Delete(entry.Path);
                 deleted++;
                 freed += bytes;
-                if (store.Items.Remove(entry)) changed = true;
+                removed.Add(entry);
             }
             catch (IOException) { locked++; kept++; }
             catch (UnauthorizedAccessException) { locked++; kept++; }
         }
-        if (changed) Save(store);
+        if (store.Items.RemoveAll(removed.Contains) != 0) Save(store);
+        token.ThrowIfCancellationRequested();
         return new ExportCleanResult(deleted, freed, locked, kept);
     }
 

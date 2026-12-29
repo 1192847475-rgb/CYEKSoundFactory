@@ -14,13 +14,13 @@ public partial class MainWindow
     void LayoutWorkspace()
     {
         double width = ActualWidth / Scale;
-        VersionText.Visibility = width < 720 ? Visibility.Collapsed : Visibility.Visible;
+        VersionText.Visibility = width < 800 ? Visibility.Collapsed : Visibility.Visible;
         Meters.Width = Math.Clamp(width * .25, 240, 420);
         bool narrow = width < 1190;
         bool switchMode = narrow != stacked;
         stacked = narrow;
-        SearchBar.Width = Math.Clamp(width - 523, 185, 490);
-        Hint.Text = width < 975 ? "搜索音效   Ctrl + F" : "搜索文件名、路径、标签或备注，空格分词   Ctrl + F";
+        SearchBar.Width = Math.Clamp(width - 552, 120, 490);
+        Hint.Text = width < 730 ? "Ctrl + F" : width < 1000 ? "搜索  Ctrl+F" : "搜索文件名、路径、标签或备注，如 标签:金属   Ctrl + F";
         Shortcuts.Text = narrow ? "R 反转  ·  Space 停止 / 播放  ·  K 暂停  ·  F1 帮助" :
             "R  反转     ·     P / N  自动分段     ·     Space  播放 / 停止     ·     K  暂停     ·     Esc  停止     ·     F1  帮助";
         Files.RowHeight = narrow ? 39 : 42;
@@ -155,6 +155,7 @@ public partial class MainWindow
     }
     void WindowDeactivatedHook(object? sender, EventArgs e)
     {
+        EndComposition();
         // Keep appWasActive until the foreground really belongs to another
         // process; Deactivated can fire before the new window is reported.
         Dispatcher.BeginInvoke(() =>

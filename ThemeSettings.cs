@@ -18,14 +18,15 @@ public partial class MainWindow
 
     void PreviewAppearance(ThemeStyle style, ThemeColors? overrides)
     {
-        bool gridChanged = (Themes.Current.Id == "paper") != (style.Id == "paper");
         Themes.Apply(style, overrides);
         Folders.Resources[SystemColors.HighlightBrushKey] = Themes.Snapshot("Selected");
         Folders.Resources[SystemColors.HighlightTextBrushKey] = Themes.Snapshot("SelectedInk");
         Folders.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = Themes.Snapshot("Selected");
         Folders.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = Themes.Snapshot("SelectedInk");
         RefreshAppIcon(style.Id);
-        if (gridChanged) { Preview.RefreshStyle(); Output.RefreshStyle(); }
+        // The waveform cache is a baked bitmap, so it must be rebuilt for any colour change.
+        Preview.RefreshStyle();
+        Output.RefreshStyle();
         Curve.InvalidateVisual();
         MiniCurve.InvalidateVisual();
         foreach (var dial in new[] { BandHz, BandGain, BandQ }) dial.InvalidateVisual();

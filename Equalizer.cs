@@ -134,12 +134,16 @@ public record Equalizer(Cut Low, Cut High)
         }
     }
 
+    // Same z^-1 evaluation as Section.Magnitude, with the unit phasor and its square
+    // computed once per call; the plot samples this per pixel while dragging.
     public static double Response(Section[] sections, int rate, double hz)
     {
-        Complex z = Complex.FromPolarCoordinates(1, -2 * Math.PI * hz / rate);
+        double w = 2 * Math.PI * hz / rate;
+        double c1 = Math.Cos(w), s1 = -Math.Sin(w);
+        double c2 = c1 * c1 - s1 * s1, s2 = 2 * c1 * s1;
         double db = 0;
         foreach (var s in sections)
-            db += 20 * Math.Log10(Math.Max(1e-10, s.Magnitude(z)));
+            db += s.LogMagnitude(c1, s1, c2, s2);
         return db;
     }
 }
@@ -155,4 +159,11 @@ public sealed class Section(double b0, double b1, double b2, double a1, double a
         return output;
     }
     public double Magnitude(Complex z) => ((b0 + b1 * z + b2 * z * z) / (1 + a1 * z + a2 * z * z)).Magnitude;
+    public double LogMagnitude(double c1, double s1, double c2, double s2)
+    {
+        double nr = b0 + b1 * c1 + b2 * c2, ni = b1 * s1 + b2 * s2;
+        double dr = 1 + a1 * c1 + a2 * c2, di = a1 * s1 + a2 * s2;
+        double power = (nr * nr + ni * ni) / (dr * dr + di * di);
+        return 10 * Math.Log10(Math.Max(1e-20, power));
+    }
 }

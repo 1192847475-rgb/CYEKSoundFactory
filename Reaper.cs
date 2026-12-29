@@ -56,6 +56,7 @@ public static class ReaperBridge
     // Tests replace these to simulate REAPER without launching it.
     public static Func<bool>? RunningOverride;
     public static int VerifyDelayMs = 450;
+    internal static readonly object DropGate = new();
 
     public static string BridgeFile => Path.Combine(Library.Home, "reaper-bridge.json");
 
@@ -80,8 +81,13 @@ public static class ReaperBridge
             if (state == null) return null;
             state.Projects ??= [];
             state.Active ??= "";
-            state.Projects.RemoveAll(p => p == null || string.IsNullOrWhiteSpace(p.Path));
-            foreach (var p in state.Projects) p.Files ??= [];
+            // Unsaved tabs can still reference the source WAV.
+            state.Projects.RemoveAll(p => p == null);
+            foreach (var p in state.Projects)
+            {
+                p.Files ??= [];
+                if (string.IsNullOrWhiteSpace(p.Path)) p.Saved = false;
+            }
             return state;
         }
         catch { return null; }
@@ -89,13 +95,24 @@ public static class ReaperBridge
 
     public static bool IsFresh(ReaperBridgeState? state, double nowSeconds)
     {
-        if (state == null || state.Time <= 0) return false;
+        if (state == null || !double.IsFinite(state.Time) || state.Time <= 0) return false;
         return Math.Abs(nowSeconds - state.Time) <= FreshFor.TotalSeconds;
+    }
+
+    internal static bool SameTarget(ReaperBridgeState? state, string project, string directory, double baseline)
+    {
+        if (string.IsNullOrWhiteSpace(project) || state == null || !double.IsFinite(baseline) ||
+            state.Time < baseline || !IsFresh(state, DateTimeOffset.UtcNow.ToUnixTimeSeconds()) ||
+            !string.Equals(state.Active, project, StringComparison.OrdinalIgnoreCase)) return false;
+        var current = state.Projects.FirstOrDefault(p => string.Equals(p.Path, project, StringComparison.OrdinalIgnoreCase));
+        return current is { Saved: true, MediaDirectory: { } media } && !media.Contains('\0') && Path.IsPathFullyQualified(media) &&
+            string.Equals(Path.GetFullPath(media), directory, StringComparison.OrdinalIgnoreCase);
     }
 
     public static string? FindResourceDir(string? configured)
     {
         if (!string.IsNullOrWhiteSpace(configured) && System.IO.Directory.Exists(configured)) return configured;
+        if (AppContext.GetData("TestHome") != null) return null;
         var appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "REAPER");
         if (System.IO.Directory.Exists(appData)) return appData;
         try
@@ -182,14 +199,14 @@ public static class ReaperBridge
         ReaperBridgeProject? active = null;
         if (fresh && state != null && !string.IsNullOrWhiteSpace(state.Active))
             active = state.Projects.FirstOrDefault(p => string.Equals(p.Path, state.Active, StringComparison.OrdinalIgnoreCase));
-        bool connected = running && fresh && active != null && active.Saved && !string.IsNullOrWhiteSpace(active.MediaDirectory);
+        bool connected = running && fresh && active != null && active.Saved && Path.IsPathFullyQualified(active.MediaDirectory ?? "");
 
         string message;
         if (!running && !fresh) message = "未检测到正在运行的 REAPER";
         else if (!installed && !fresh) message = "尚未安装 REAPER 桥接脚本";
         else if (!fresh) message = "REAPER 正在运行，但桥接脚本尚未生效（请重启 REAPER）";
-        else if (active == null) message = "当前 REAPER 工程尚未保存（请先按 Ctrl+S 保存工程）";
-        else if (string.IsNullOrWhiteSpace(active.MediaDirectory)) message = "无法读取当前工程的媒体目录";
+        else if (active is not { Saved: true }) message = "当前 REAPER 工程尚未保存（请先按 Ctrl+S 保存工程）";
+        else if (!connected) message = "无法读取当前工程的媒体目录";
         else message = "已连接：" + active.DisplayName;
 
         return new ReaperStatus
@@ -210,24 +227,53 @@ public static class ReaperBridge
     // folder (auto-copy enabled), remove our unused copy; if not, keep the file so
     // the project that references it never goes offline.
     public static (bool Matched, bool RemovedPreselected, string Message) VerifyDrop(
-        string expectedProject, string exportedPath, bool existed, ReaperBridgeProject? receiver)
+        string expectedProject, string exportedPath, bool existed, ReaperBridgeProject? receiver, CancellationToken token = default)
     {
         string fileName = Path.GetFileName(exportedPath);
         if (receiver == null)
             return (true, false, "已拖入 REAPER");
         if (string.Equals(receiver.Path, expectedProject, StringComparison.OrdinalIgnoreCase))
             return (true, false, "已拖入 REAPER：" + receiver.DisplayName);
-        if (receiver.References(fileName))
+        // The bridge lists base names even for media referenced in place.
+        // Only remove our new file if a distinct, identical copy is present.
+        if (!existed && receiver.Saved && !string.IsNullOrWhiteSpace(receiver.Path) &&
+            receiver.References(fileName) && Path.IsPathFullyQualified(receiver.MediaDirectory ?? ""))
         {
-            bool removed = false;
-            if (!existed)
+            try
             {
-                try { if (File.Exists(exportedPath)) { File.Delete(exportedPath); removed = true; } } catch { }
+                var copy = Path.GetFullPath(Path.Combine(receiver.MediaDirectory!, fileName));
+                if (!copy.Equals(Path.GetFullPath(exportedPath), StringComparison.OrdinalIgnoreCase))
+                {
+                    using var target = File.OpenRead(copy);
+                    bool identical;
+                    using (var source = File.OpenRead(exportedPath))
+                    {
+                        identical = source.Length > 0 && source.Length == target.Length;
+                        var a = new byte[65536];
+                        var b = new byte[a.Length];
+                        while (identical && source.Position < source.Length)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            int n = (int)Math.Min(a.Length, source.Length - source.Position);
+                            source.ReadExactly(a, 0, n);
+                            target.ReadExactly(b, 0, n);
+                            identical = a.AsSpan(0, n).SequenceEqual(b.AsSpan(0, n));
+                        }
+                    }
+                    if (identical)
+                    {
+                        lock (DropGate)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            File.Delete(exportedPath);
+                        }
+                        return (false, true, $"已拖入另一个工程 {receiver.DisplayName}：已核对媒体副本，原工程中的预放文件已清理。");
+                    }
+                }
             }
-            return (false, removed, $"已拖入另一个工程 {receiver.DisplayName}：REAPER 已复制副本到该工程媒体目录" +
-                (removed ? "，原工程中的预放文件已清理。" : "。"));
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
         }
-        return (false, false, $"已拖入另一个工程 {receiver.DisplayName}：文件位于原工程媒体目录，未检测到自动复制，已保留以免工程缺失素材。");
+        return (false, false, $"已拖入另一个工程 {receiver.DisplayName}：原工程媒体目录中的文件已保留，以免工程缺失素材。");
     }
 
     public const string Lua = """

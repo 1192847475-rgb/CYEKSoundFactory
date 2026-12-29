@@ -40,6 +40,49 @@ public class Session
     public bool RackActive { get; set; }
     public bool Maximized { get; set; }
     public double[] Bounds { get; set; } = [];
+
+    public void Sanitize()
+    {
+        Query ??= "";
+        Dials ??= [];
+        if (Dials.Length > 7) Dials = Dials[..7];
+        if (Bounds is not { Length: 4 } || !Bounds.All(double.IsFinite) || Bounds[2] <= 0 || Bounds[3] <= 0) Bounds = [];
+        if (!(A >= 0 && A < B && B <= 1)) { A = 0; B = 1; }
+        if (!(Start >= 0 && Start < End && End <= 1)) { Start = 0; End = 1; }
+        Pitch = Bound(Pitch, -1200, 1200, 0);
+        Speed = Bound(Speed, .25, 3, 1);
+        Rating = Math.Clamp(Rating, 0, 5);
+        ExactRating = Math.Clamp(ExactRating, 0, 5);
+        if (ExactRating > 0) Rating = 0;
+        for (int i = 0; i < Dials.Length; i++)
+            Dials[i] = i switch
+            {
+                0 => Bound(Dials[i], -1200, 1200, 0),
+                1 => Bound(Dials[i], .25, 4, 1),
+                2 => Bound(Dials[i], .25, 12, .71),
+                3 => Bound(Dials[i], 0, 5, 0),
+                6 => Bound(Dials[i], -36, 18, 0),
+                _ => Bound(Dials[i], 0, 1, 0)
+            };
+        if (OutputRate is not (0 or 22050 or 44100 or 48000 or 88200 or 96000 or 192000)) OutputRate = 0;
+        Eq ??= Equalizer.Flat;
+        static EqChannel Route(EqChannel c) => Enum.IsDefined(c) ? c : EqChannel.Stereo;
+        static int Slope(int value) => value is 6 or 12 or 24 or 36 or 48 ? value : 12;
+        static double Bound(double v, double min, double max, double fallback) =>
+            double.IsFinite(v) ? Math.Clamp(v, min, max) : fallback;
+        double limit = Math.Max(20, Equalizer.Limit(Rate));
+        Cut Fix(Cut? c, Cut fallback) => c == null ? fallback : new(c.Enabled, Bound(c.Hz, 20, limit, fallback.Hz),
+            Slope(c.Slope), Bound(c.Q, .25, 12, .71), Route(c.Channel));
+        Eq = new(Fix(Eq.Low, Equalizer.Flat.Low), Fix(Eq.High, Equalizer.Flat.High))
+        {
+            Bands = (Eq.Bands ?? []).Where(b => b != null && Enum.IsDefined(b.Shape)).Take(Equalizer.MaxBands - 2)
+                .Select(b => b with
+                {
+                    Channel = Route(b.Channel), Hz = Bound(b.Hz, 20, limit, 1000), Gain = Bound(b.Gain, -18, 18, 0),
+                    Q = Bound(b.Q, .25, b.IsCut ? 12 : 30, 1), Slope = Slope(b.Slope)
+                }).ToArray()
+        };
+    }
 }
 
 public partial class MainWindow
@@ -117,15 +160,49 @@ public partial class MainWindow
     static void WriteSession(Session snapshot, Clip? clip)
     {
         Directory.CreateDirectory(Backup);
-        File.Copy(Path.Combine(Library.Home, "library.json"), Path.Combine(Backup, "library.json"), true);
+        string settings = Path.Combine(Backup, "library.json");
         string audio = Path.Combine(Backup, "rack.f32");
-        if (clip != null)
+        // Keep the last input until its replacement session has committed.
+        // A locked session.json must not pair old settings with new samples.
+        var temp = audio + Guid.NewGuid().ToString("N") + ".tmp";
+        var previous = temp + ".bak";
+        string staged = temp + ".json", oldSettings = staged + ".bak";
+        bool hadInput = File.Exists(audio), hadSettings = File.Exists(settings);
+        bool replacedSettings = false, committed = false;
+        try
         {
-            using (var file = File.Create(audio + ".tmp")) file.Write(MemoryMarshal.AsBytes(clip.Data.AsSpan()));
-            File.Move(audio + ".tmp", audio, true);
+            File.Copy(Path.Combine(Library.Home, "library.json"), staged);
+            if (hadSettings) File.Replace(staged, settings, oldSettings);
+            else File.Move(staged, settings);
+            replacedSettings = true;
+            if (clip != null)
+            {
+                using (var file = File.Create(temp)) file.Write(MemoryMarshal.AsBytes(clip.Data.AsSpan()));
+                if (hadInput) File.Replace(temp, audio, previous);
+                else File.Move(temp, audio);
+            }
+            else if (hadInput) File.Move(audio, previous);
+            try { Library.Store("UpdateBackup/session.json", snapshot); }
+            catch
+            {
+                if (hadInput) File.Move(previous, audio, true);
+                else if (clip != null) File.Delete(audio);
+                throw;
+            }
+            committed = true;
+            if (hadInput) File.Delete(previous);
         }
-        else if (File.Exists(audio)) File.Delete(audio);
-        Library.Store("UpdateBackup/session.json", snapshot);
+        finally
+        {
+            if (replacedSettings && !committed)
+            {
+                if (hadSettings) File.Move(oldSettings, settings, true);
+                else File.Delete(settings);
+            }
+            if (committed && hadSettings) File.Delete(oldSettings);
+            if (File.Exists(staged)) File.Delete(staged);
+            if (File.Exists(temp)) File.Delete(temp);
+        }
     }
     async Task SaveSession()
     {
@@ -135,20 +212,23 @@ public partial class MainWindow
         await Task.Run(() => WriteSession(snapshot, clip));
     }
     // Manual exit uses the same snapshot as the updater, so the next launch resumes where you left off.
-    void SaveSessionNow()
+    bool SaveSessionNow()
     {
         try
         {
             library.Save();
             WriteSession(CaptureSession(), input);
+            return true;
         }
-        catch (Exception ex) { System.Diagnostics.Debug.WriteLine("保存工作区失败: " + ex.Message); }
+        catch (Exception ex) { Status.Text = "保存工作区失败  " + ex.Message; return false; }
     }
     void PrepareResume()
     {
         if (!File.Exists(Path.Combine(Backup, "session.json"))) return;
         var state = resume = Library.Load<Session>("UpdateBackup/session.json");
-        if (!state.Maximized && state.Bounds is [double x, double y, double w, double h] && w > 0 && h > 0)
+        state.Sanitize();
+        if (!state.Maximized && state.Bounds is [double x, double y, double w, double h] && double.IsFinite(x) && double.IsFinite(y) &&
+            w > 0 && w <= SystemParameters.VirtualScreenWidth && h > 0 && h <= SystemParameters.VirtualScreenHeight)
         {
             WindowStartupLocation = WindowStartupLocation.Manual;
             WindowState = WindowState.Normal;
@@ -156,15 +236,21 @@ public partial class MainWindow
             Left = Math.Clamp(x, SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenLeft + Math.Max(0, SystemParameters.VirtualScreenWidth - w));
             Top = Math.Clamp(y, SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenTop + Math.Max(0, SystemParameters.VirtualScreenHeight - h));
         }
-        PreviewPitch.SetValueDirect(state.Pitch); PreviewSpeed.SetValueDirect(state.Speed);
+        PreviewPitch.SetValueDirect(state.Pitch);
+        PreviewSpeed.SetValueDirect(state.Speed);
         PreviewLoop.IsChecked = state.Loop; RackLoop.IsChecked = state.RackLoop;
         minimum = state.Rating; exact = state.ExactRating;
         RatingFilter.Content = minimum == 0 ? "☆  全部星级  ▾" : $"★  {minimum} 星及以上  ▾";
-        Search.Text = state.Query;
+        // At startup the tree does not yet contain nested paths. Filtering now
+        // would erase LastFolder before the scan can reveal the saved location.
+        silentSearch = true;
+        try { Search.Text = state.Query; }
+        finally { silentSearch = false; }
     }
     async Task RestoreSession()
     {
         if (resume is not { } state) return;
+        int expected = dropId;
         try
         {
             if (state.Name == null) return;
@@ -172,11 +258,13 @@ public partial class MainWindow
             {
                 using var file = File.OpenRead(Path.Combine(Backup, "rack.f32"));
                 if (file.Length is <= 0 or > 384000000 || state.Channels is not (1 or 2) ||
-                   file.Length % (4 * state.Channels) != 0 || state.Rate <= 0) throw new InvalidDataException();
+                   file.Length % (4 * state.Channels) != 0 || state.Rate is < 1000 or > 768000) throw new InvalidDataException();
                 float[] samples = new float[file.Length / 4];
                 file.ReadExactly(MemoryMarshal.AsBytes(samples.AsSpan()));
+                SoundFile.SilenceInvalid(samples);
                 return samples;
             });
+            if (expected != dropId) return;
             LoadRackCore(new Clip(state.Name, data, state.Rate, state.Channels), false);
             for (int i = 0; i < Math.Min(knobs.Count, state.Dials.Length); i++) knobs[i].SetValueDirect(state.Dials[i]);
             Reverse.IsChecked = state.Reverse; Norm.IsChecked = state.Normalize; Bypass.IsChecked = state.Bypass;
@@ -194,6 +282,6 @@ public partial class MainWindow
             FxChange(this, null!); rackActive = state.RackActive;
             ResetHistory();
         }
-        catch (Exception ex) { MessageBox.Show(this, "加工区恢复失败，备份保留在 " + Backup + "\n" + ex.Message, "工作区恢复"); }
+        catch (Exception ex) { if (expected == dropId) Status.Text = "加工区恢复失败  " + ex.Message; }
     }
 }

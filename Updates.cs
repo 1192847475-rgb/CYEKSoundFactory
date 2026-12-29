@@ -13,9 +13,9 @@ public record Release(string Tag, string File, string Digest, long Bytes);
 public static class Updates
 {
     public const string Repo = "1192847475-rgb/CYEKSoundFactory";
-    public const string Tag = "v0.1.6beta";
+    public const string Tag = "v0.1.7beta";
 #if DEBUG
-    public const string BuildLabel = Tag + " · EQ Debug";
+    public const string BuildLabel = Tag + " · Debug";
 #else
     public const string BuildLabel = Tag;
 #endif
@@ -184,7 +184,27 @@ public static class Updates
 
 public partial class MainWindow
 {
-    bool checking;
+    bool checking, preparingRestart, installerReady;
+
+    async Task RestartForUpdate(Action startInstaller)
+    {
+        if (preparingRestart) throw new InvalidOperationException("正在准备更新，请勿重复启动。");
+        if (exportJob != null || managingExports) throw new InvalidOperationException("请等待导出结束后重试更新。");
+        preparingRestart = true;
+        try
+        {
+            BusyTitle.Text = "正在备份工作区";
+            try { await SaveSession(); }
+            catch (Exception ex) { throw new IOException("工作区保存失败，已取消更新。请检查写入权限或可用空间。\n" + ex.Message, ex); }
+            if (!IsVisible) return;
+            BusyTitle.Text = "正在准备安装";
+            await Task.Run(startInstaller);
+            installerReady = true;
+            Close();
+        }
+        finally { preparingRestart = installerReady = false; }
+    }
+
     async void CheckUpdates(object sender, RoutedEventArgs e) => await UpdateCheck(true);
     async Task UpdateCheck(bool manual)
     {
@@ -206,12 +226,7 @@ public partial class MainWindow
             id = BeginBusy("正在下载 " + release.Tag, release.File);
             var path = await Updates.Download(release, new Progress<double>(p => { if (id == busyId) SetProgress(p, release.File); }));
             if (!IsVisible) return;
-            BusyTitle.Text = "正在备份工作区";
-            await SaveSession();
-            if (!IsVisible) return;
-            BusyTitle.Text = "正在准备安装";
-            await Task.Run(() => Updates.StartInstaller(path, release.Digest));
-            Close();
+            await RestartForUpdate(() => Updates.StartInstaller(path, release.Digest));
         }
         catch (Exception error)
         {

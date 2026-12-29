@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace CYEKSoundFactory;
 
@@ -32,7 +33,9 @@ public class WaveView : FrameworkElement
     public event Action<double>? Seek;
     double head = -1, start, span = 1, anchor, downX, mark = -1;
     bool export, selecting;
-    DrawingGroup? cached;
+    // The waveform is rasterised once per size/zoom and then blitted for every
+    // cursor or selection frame, so playhead updates no longer replay hundreds of lines.
+    ImageSource? cached;
     Size cachedSize;
     internal void RefreshStyle() { cached = null; InvalidateVisual(); }
     public void Set(Clip? clip, bool reset = true)
@@ -47,7 +50,7 @@ public class WaveView : FrameworkElement
     }
     public void SelectRegion(double a, double b)
     {
-        if (a < 0 || b > 1 || b <= a) throw new ArgumentOutOfRangeException(nameof(a));
+        if (!double.IsFinite(a) || !double.IsFinite(b) || a < 0 || b > 1 || b <= a) throw new ArgumentOutOfRangeException(nameof(a));
         A = a; B = b;
         if (a < start || b > start + span) { start = 0; span = 1; cached = null; }
         InvalidateVisual(); Changed?.Invoke();
@@ -73,20 +76,25 @@ public class WaveView : FrameworkElement
             if (cached == null || cachedSize != RenderSize)
             {
                 cachedSize = RenderSize;
-                cached = new();
-                using (var g = cached.Open())
+                var drawing = new DrawingGroup();
+                using (var g = drawing.Open())
                 {
                     double height = (h - 16) / clip.Channels;
                     int div = Math.Max(2, (int)(w / 82));
-                    var line = new Pen(Paint.Line, .7);
+                    var line = new Pen(Themes.Snapshot("GridInk"), .7);
                     if (Themes.Current.Id == "paper") line.DashStyle = DashStyles.Dash;
+                    line.Freeze();
                     for (int i = 0; i <= div; i++)
                     {
                         double x = w * i / div;
                         g.DrawLine(line, new(x, 0), new(x, h - 15));
                         if (i < div) Paint.Text(g, this, ((start + span * i / div) * clip.Seconds).ToString("0.000") + "s", x + 4, h - 15, Paint.Dim, 10);
                     }
-                    var pen = new Pen(accent, 1.1);
+                    var peaks = WavePeaks.For(clip);
+                    // The bitmap is rebuilt on theme changes. A frozen snapshot
+                    // avoids registering a mutable pen with every sample line.
+                    var pen = new Pen(Themes.Snapshot(Factory ? "RackInk" : "PreviewInk"), 1.1);
+                    pen.Freeze();
                     for (int c = 0; c < clip.Channels; c++)
                     {
                         double cy = (c + .5) * height;
@@ -94,19 +102,24 @@ public class WaveView : FrameworkElement
                         for (int x = 0; x < w; x++)
                         {
                             int lo = (int)(Fraction(x) * clip.Frames), hi = Math.Min(clip.Frames, Math.Max(lo + 1, (int)(Fraction(x + 1) * clip.Frames)));
-                            float min = 0, max = 0;
-                            for (int j = lo; j < hi; j++)
-                            {
-                                float v = clip.Data[j * clip.Channels + c];
-                                min = Math.Min(min, v); max = Math.Max(max, v);
-                            }
+                            var (min, max) = WavePeaks.Range(clip, peaks, c, lo, hi);
                             g.DrawLine(pen, new(x, cy - Math.Min(1, max) * height * .48 - .35), new(x, cy - Math.Max(-1, min) * height * .48 + .35));
                         }
                     }
                 }
-                // Keep the shared theme brushes mutable; geometry is reused across color changes.
+                // Keep the shared theme brushes mutable (freezing the group would freeze them).
+                var dpi = VisualTreeHelper.GetDpi(this);
+                var image = new RenderTargetBitmap(
+                    Math.Max(1, (int)Math.Round(w * dpi.DpiScaleX)),
+                    Math.Max(1, (int)Math.Round(h * dpi.DpiScaleY)),
+                    96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32);
+                var visual = new DrawingVisual();
+                using (var vg = visual.RenderOpen()) vg.DrawDrawing(drawing);
+                image.Render(visual);
+                image.Freeze();
+                cached = image;
             }
-            dc.DrawDrawing(cached);
+            dc.DrawImage(cached, new Rect(RenderSize));
             if (Selected)
             {
                 double a = X(A), b = X(B);
@@ -178,7 +191,11 @@ public class Dial : FrameworkElement
     public bool IsPitch { get; set; }
     Point down;
     double initial;
-    public void SetValueDirect(double value) { Value = value; InvalidateVisual(); }
+    public void SetValueDirect(double value)
+    {
+        Value = Math.Clamp(double.IsFinite(value) ? value : Default, Min, Max);
+        InvalidateVisual();
+    }
     public void Reset() { Value = Default; InvalidateVisual(); }
     double Fraction(double v) => Log ? Math.Log(v / Min) / Math.Log(Max / Min) : (v - Min) / (Max - Min);
     void Adjust(double fraction)
@@ -197,6 +214,10 @@ public class Dial : FrameworkElement
     {
         if (!IsMouseCaptured) return;
         ReleaseMouseCapture();
+    }
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
         Committed?.Invoke();
     }
     protected override void OnMouseMove(MouseEventArgs e)

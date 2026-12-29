@@ -25,6 +25,14 @@ public partial class MainWindow
         ReferenceEquals(x.Input, y.Input) && x.Dials.SequenceEqual(y.Dials) && x.Eq == y.Eq && x.OutputRate == y.OutputRate &&
         x.Reverse == y.Reverse && x.Normalize == y.Normalize && x.Bypass == y.Bypass && x.A == y.A && x.B == y.B;
 
+    // Selecting a range is not an undo step. Before a destructive edit,
+    // update its starting snapshot so Undo returns to that exact selection.
+    void RememberRackRange()
+    {
+        if (!restoring && historyAt >= 0 && input != null && ReferenceEquals(history[historyAt].Input, input))
+            history[historyAt] = history[historyAt] with { A = Output.A, B = Output.B };
+    }
+
     // Called once per finished user action (drop, crop, toggle, drag end, wheel notch).
     void CommitRack()
     {
@@ -83,6 +91,7 @@ public partial class MainWindow
                 return;
             }
             if (!ReferenceEquals(input, state.Input)) LoadRackCore(state.Input, false);
+            else { dropId++; dropJob.Cancel(); }
             for (int i = 0; i < knobs.Count && i < state.Dials.Length; i++) knobs[i].SetValueDirect(state.Dials[i]);
             Reverse.IsChecked = state.Reverse; Norm.IsChecked = state.Normalize; Bypass.IsChecked = state.Bypass;
             RestoreBands(state.Eq);

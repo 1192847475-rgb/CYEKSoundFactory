@@ -1,5 +1,8 @@
 global using System.IO;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
+using System.Numerics;
 using NAudio.Dsp;
 using NAudio.Wave;
 using SoundTouch;
@@ -45,12 +48,112 @@ public sealed record Clip(string Name, float[] Data, int Rate, int Channels)
         if (a == 0 && b == 1) return this;
         int start = Math.Clamp((int)Math.Round(a * Frames), 0, Frames - 1);
         int end = Math.Clamp((int)Math.Round(b * Frames), start + 1, Frames);
+        if (start == 0 && end == Frames) return this;
         return this with { Data = Data[(start * Channels)..(end * Channels)] };
+    }
+}
+
+// Exact channel extrema for full blocks. Only the two partial edges of each
+// pixel need individual samples when zooming or repainting a long waveform.
+internal sealed class WavePeaks
+{
+    const int Block = 128;
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Clip, WavePeaks> cache = new();
+    // 64 KiB pages keep the peak table off the large object heap, even
+    // immediately after decoding a large clip. Each slot holds one min/max pair.
+    const int PageSize = 8192;
+    readonly (float Min, float Max)[][] blocks;
+    ref (float Min, float Max) At(int i) => ref blocks[i / PageSize][i % PageSize];
+
+    WavePeaks(Clip clip, CancellationToken token)
+    {
+        int channels = clip.Channels;
+        int count = clip.Frames / Block * channels;
+        blocks = new (float, float)[(count + PageSize - 1) / PageSize][];
+        for (int i = 0; i < blocks.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            blocks[i] = new (float, float)[Math.Min(PageSize, count - i * PageSize)];
+        }
+        if (Vector.IsHardwareAccelerated && channels is 1 or 2)
+        {
+            // Each vector lane always belongs to the same channel, including
+            // interleaved stereo. Reduce the lanes once per complete block.
+            int width = Vector<float>.Count;
+            for (int i = 0; i < count; i += channels)
+            {
+                if ((i & 255) == 0) token.ThrowIfCancellationRequested();
+                var low = Vector<float>.Zero;
+                var high = Vector<float>.Zero;
+                int end = (i + channels) * Block;
+                for (int j = i * Block; j < end; j += width)
+                {
+                    var samples = new Vector<float>(clip.Data, j);
+                    low = Vector.Min(samples, low);
+                    high = Vector.Max(samples, high);
+                }
+                for (int c = 0; c < channels; c++)
+                {
+                    float min = 0, max = 0;
+                    for (int k = c; k < width; k += channels)
+                    {
+                        if (low[k] < min) min = low[k];
+                        if (high[k] > max) max = high[k];
+                    }
+                    At(i + c) = (min, max);
+                }
+            }
+            return;
+        }
+        for (int i = 0; i < count; i++)
+        {
+            if ((i & 255) == 0) token.ThrowIfCancellationRequested();
+            int start = i / channels * Block * channels + i % channels;
+            float min = 0, max = 0;
+            for (int j = start; j < start + Block * channels; j += channels)
+            {
+                float v = clip.Data[j];
+                if (v < min) min = v;
+                if (v > max) max = v;
+            }
+            At(i) = (min, max);
+        }
+    }
+
+    public static Clip Prepare(Clip clip, CancellationToken token)
+    {
+        if (clip.Data.Length >= 500000) cache.GetValue(clip, c => new WavePeaks(c, token));
+        return clip;
+    }
+
+    public static WavePeaks? For(Clip clip) => cache.TryGetValue(clip, out var peaks) ? peaks : null;
+
+    public static (float Min, float Max) Range(Clip clip, WavePeaks? peaks, int channel, int lo, int hi)
+    {
+        float min = 0, max = 0;
+        while (lo < hi)
+        {
+            float low, high;
+            if (peaks != null && lo % Block == 0 && lo + Block <= hi)
+            {
+                (low, high) = peaks.At(lo / Block * clip.Channels + channel);
+                lo += Block;
+            }
+            else low = high = clip.Data[lo++ * clip.Channels + channel];
+            if (low < min) min = low;
+            if (high > max) max = high;
+        }
+        return (min, max);
     }
 }
 
 public sealed class SoundFile : IDisposable
 {
+    internal static void SilenceInvalid(Span<float> samples)
+    {
+        for (int i = 0; i < samples.Length; i++)
+            if (!float.IsFinite(samples[i])) samples[i] = 0;
+    }
     const string Dll = "libsndfile_x64.dll";
     [StructLayout(LayoutKind.Sequential)]
     public struct Info
@@ -95,6 +198,7 @@ public sealed class SoundFile : IDisposable
             int frames = (int)Math.Min(chunk.Length / h.Channels, h.Frames - count);
             int read = (int)sf_readf_float(file.handle, chunk, frames);
             if (read <= 0) break;
+            if ((h.Format & 65535) is 6 or 7) SilenceInvalid(chunk.AsSpan(0, read * h.Channels));
             Array.Copy(chunk, 0, data, count * h.Channels, read * h.Channels);
             count += read;
             progress?.Report((int)(100 * count / h.Frames));
@@ -116,7 +220,7 @@ public sealed class SoundFile : IDisposable
         var buffer = new float[4096 * ch];
         var peaks = new float[bins * ch];
         long pos = 0, n;
-        while (pos < h.Frames && (n = sf_readf_float(f.handle, buffer, 4096)) > 0)
+        while (pos < h.Frames && (n = sf_readf_float(f.handle, buffer, Math.Min(4096, h.Frames - pos))) > 0)
         {
             token.ThrowIfCancellationRequested();
             for (int i = 0; i < n; i++)
@@ -127,7 +231,7 @@ public sealed class SoundFile : IDisposable
                 {
                     float v = Math.Abs(buffer[o + c]);
                     int idx = c * bins + bin;
-                    if (v > peaks[idx]) peaks[idx] = v;
+                    if (float.IsFinite(v) && v > peaks[idx]) peaks[idx] = v;
                 }
             }
             pos += n;
@@ -136,21 +240,86 @@ public sealed class SoundFile : IDisposable
         return peaks;
     }
 
-    public static void Write(string path, Clip clip)
+    static void WriteHeader(BinaryWriter w, Clip clip)
     {
-        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
-        using var w = new BinaryWriter(stream);
         int size = clip.Data.Length * 3;
         w.Write("RIFF"u8); w.Write(36 + size + (size & 1)); w.Write("WAVEfmt "u8);
         w.Write(16); w.Write((short)1); w.Write((short)clip.Channels); w.Write(clip.Rate);
         w.Write(clip.Rate * clip.Channels * 3); w.Write((short)(clip.Channels * 3)); w.Write((short)24);
         w.Write("data"u8); w.Write(size);
-        foreach (float x in clip.Data)
+    }
+
+    // Check every PCM block as well as the header before reusing a name.
+    // Equal length alone cannot identify a drag export.
+    internal static bool SameWave(string path, Clip clip, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var stream = File.OpenRead(path);
+        if (stream.Length != ExportManager.ExpectedBytes(clip)) return false;
+        using var header = new MemoryStream(44);
+        using var writer = new BinaryWriter(header);
+        WriteHeader(writer, clip);
+        Span<byte> actual = stackalloc byte[44];
+        stream.ReadExactly(actual);
+        return actual.SequenceEqual(header.GetBuffer()) && ProcessPcm(stream, clip, true, token);
+    }
+
+    public static void Write(string path, Clip clip, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+        using var w = new BinaryWriter(stream);
+        WriteHeader(w, clip);
+        ProcessPcm(stream, clip, false, token);
+    }
+
+    static bool ProcessPcm(Stream stream, Clip clip, bool compare, CancellationToken token)
+    {
+        const int block = 16384;
+        // Four spare bytes allow overlapping 16-byte stores for 12-byte groups.
+        var bytes = new byte[3 * Math.Min(block, clip.Data.Length) + 4];
+        byte[]? existing = compare ? new byte[bytes.Length - 4] : null;
+        for (int start = 0; start < clip.Data.Length; start += block)
         {
-            int v = (int)Math.Clamp(MathF.Round(x * 8388608), -8388608, 8388607);
-            w.Write((byte)v); w.Write((byte)(v >> 8)); w.Write((byte)(v >> 16));
+            token.ThrowIfCancellationRequested();
+            int n = Math.Min(block, clip.Data.Length - start);
+            int at = 0, i = 0;
+            if (Sse41.IsSupported && Ssse3.IsSupported)
+            {
+                var pack = Vector128.Create((byte)0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 255, 255, 255, 255);
+                for (; i <= n - 4; i += 4)
+                {
+                    var x = Vector128.LoadUnsafe(ref clip.Data[start + i]);
+                    var finite = Vector128.LessThanOrEqual(Vector128.Abs(x), Vector128.Create(float.MaxValue));
+                    var scaled = (x & finite) * Vector128.Create(8388608f);
+                    var rounded = Sse41.RoundToNearestInteger(scaled);
+                    var limited = Sse.Min(Sse.Max(rounded, Vector128.Create(-8388608f)), Vector128.Create(8388607f));
+                    var ints = Sse2.ConvertToVector128Int32WithTruncation(limited);
+                    Ssse3.Shuffle(ints.AsByte(), pack).StoreUnsafe(ref bytes[at]);
+                    at += 12;
+                }
+            }
+            for (; i < n; i++)
+            {
+                float x = clip.Data[start + i];
+                int v = float.IsFinite(x) ? (int)Math.Clamp(MathF.Round(x * 8388608), -8388608, 8388607) : 0;
+                bytes[at++] = (byte)v;
+                bytes[at++] = (byte)(v >> 8);
+                bytes[at++] = (byte)(v >> 16);
+            }
+            if (existing == null) stream.Write(bytes, 0, at);
+            else
+            {
+                stream.ReadExactly(existing, 0, at);
+                if (!existing.AsSpan(0, at).SequenceEqual(bytes.AsSpan(0, at))) return false;
+            }
         }
-        if ((size & 1) != 0) w.Write((byte)0);
+        if ((clip.Data.Length & 1) != 0)
+        {
+            if (compare) return stream.ReadByte() == 0;
+            stream.WriteByte(0);
+        }
+        return true;
     }
 }
 
@@ -162,6 +331,14 @@ public static class Engine
 {
     public static Clip Render(Clip input, Settings s, CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
+        if (input.Channels is not (1 or 2) || input.Rate <= 0 || input.Frames == 0 || input.Data.Length % input.Channels != 0)
+            throw new ArgumentException("音频数据无效", nameof(input));
+        if (!double.IsFinite(s.Time) || s.Time <= 0 || !double.IsFinite(s.PitchCents) || !double.IsFinite(s.Gain) ||
+            !double.IsFinite(s.Vowel) || !double.IsFinite(s.Comp) || !double.IsFinite(s.Drive) ||
+            s.OutputRate is < 0 or > 768000 || Math.Abs(s.PitchCents) > 1200 || s.Time is < .25 or > 4 ||
+            s.Vowel is < 0 or > 5 || s.Drive is < 0 or > 1 || s.Comp is < 0 or > 1 || s.Gain is < -36 or > 18)
+            throw new ArgumentOutOfRangeException(nameof(s), "加工参数超出范围");
         if (s == new Settings()) return input;
         int ch = input.Channels, rate = input.Rate;
         if (input.Data.Length * s.Time * Math.Max(1, (double)s.OutputRate / rate) > 96_000_000)
@@ -169,11 +346,43 @@ public static class Engine
         float[] data = s.PitchCents != 0 || s.Time != 1 ? Stretch(input, s, cancel) : (float[])input.Data.Clone();
         if (s.Reverse)
             for (int i = 0, j = data.Length - ch; i < j; i += ch, j -= ch)
+            {
+                if ((i & 16383) == 0) cancel.ThrowIfCancellationRequested();
                 for (int c = 0; c < ch; c++) (data[i + c], data[j + c]) = (data[j + c], data[i + c]);
+            }
 
+        s.Eq?.Process(data, ch, rate, cancel);
+        if (s.Vowel > 0 || s.Comp > 0 || s.Drive != 0)
+            ApplyEffects(data, ch, rate, s, cancel);
+        if (s.OutputRate > 0 && rate != s.OutputRate)
+        {
+            data = Resample(data, ch, rate, s.OutputRate, cancel);
+            rate = s.OutputRate;
+        }
+        float gain = (float)Math.Pow(10, s.Gain / 20);
+        if (s.Normalize)
+        {
+            float peak = 0;
+            for (int i = 0; i < data.Length; i++)
+            {
+                if ((i & 16383) == 0) cancel.ThrowIfCancellationRequested();
+                if (float.IsFinite(data[i])) peak = Math.Max(peak, Math.Abs(data[i]));
+            }
+            if (peak > 1e-6f) gain *= .98855f / peak;
+        }
+        for (int i = 0; i < data.Length; i++)
+        {
+            if ((i & 16383) == 0) cancel.ThrowIfCancellationRequested();
+            float v = data[i] * gain;
+            data[i] = float.IsFinite(v) ? Math.Clamp(v, -1, 1) : 0;
+        }
+        return input with { Data = data, Rate = rate };
+    }
+
+    static void ApplyEffects(float[] data, int ch, int rate, Settings s, CancellationToken cancel)
+    {
         var filters = new List<BiQuadFilter[]>();
         void Add(Func<BiQuadFilter> make) => filters.Add(Enumerable.Range(0, ch).Select(_ => make()).ToArray());
-        s.Eq?.Process(data, ch, rate, cancel);
         // Interpolate three resonant bands through five vowel shapes.
         if (s.Vowel > 0)
         {
@@ -209,20 +418,6 @@ public static class Engine
                 data[i + c] = mix == 0 ? x : (1 - mix) * x + mix * MathF.Tanh(drive * x);
             }
         }
-        if (s.OutputRate > 0 && rate != s.OutputRate)
-        {
-            data = Resample(data, ch, rate, s.OutputRate, cancel);
-            rate = s.OutputRate;
-        }
-        float gain = (float)Math.Pow(10, s.Gain / 20);
-        if (s.Normalize)
-        {
-            float peak = 0;
-            foreach (var x in data) peak = Math.Max(peak, Math.Abs(x));
-            if (peak > 1e-6f) gain *= .98855f / peak;
-        }
-        for (int i = 0; i < data.Length; i++) data[i] = Math.Clamp(data[i] * gain, -1, 1);
-        return input with { Data = data, Rate = rate };
     }
 
     static float[] Stretch(Clip input, Settings s, CancellationToken token)
